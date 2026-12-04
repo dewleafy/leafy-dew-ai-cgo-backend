@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -96,4 +96,10 @@ t("charges with no product are listed separately", rcn.accountLevel.items.some((
 t("brand views do not show account-level charges", rcz2.accountLevel.total === 0 && rcz2.accountLevel.items.length === 0);
 const actsC = buildMoneyActions({ cancel: cr, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 100, adSpend: 10, cancellationCharges: 1566.22, windowLabel: "31 Oct to 29 Nov" });
 t("cancel suggestion shows the rupees charged", actsC[0].detail.includes("1,566") && actsC[0].detail.includes("31 Oct to 29 Nov"), actsC[0].detail);
+const ad = summariseAds([{ day: "2026-12-01", cost: 100, sales: 0, orders: 0, clicks: 50 }, { day: "2026-12-02", cost: 150, sales: 300, orders: 1, clicks: 80 }], [{ sku: "A", name: "A", spend: 10, sales: 0, orders: 0 }, { sku: "B", name: "B", spend: 240, sales: 300, orders: 1 }], 14);
+t("ads totals, ACOS and cost per order", near(ad.totals.spend, 250) && near(ad.totals.acosPercent, 83.33) && near(ad.totals.costPerOrder, 250) && ad.latestDay === "2026-12-02", JSON.stringify(ad.totals));
+t("ads: no sales gives no ACOS; products sorted by spend", summariseAds([{ day: "d", cost: 5, sales: 0, orders: 0, clicks: 1 }], [], 7).totals.acosPercent === null && ad.products[0].sku === "B");
+const actsAd = buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 100, adSpend: 10, recentAds: { days: 7, spend: 658, sales: 313, orders: 1 } });
+t("ads spending more than they sell is flagged HIGH", actsAd.length === 1 && actsAd[0].id === "ads-not-paying" && actsAd[0].level === "HIGH" && actsAd[0].title.includes("658"), JSON.stringify(actsAd));
+t("small or paying ad spend is not flagged", buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 1000, adSpend: 10, recentAds: { days: 7, spend: 200, sales: 100, orders: 1 } }).length === 0);
 process.exit(failed ? 1 : 0);

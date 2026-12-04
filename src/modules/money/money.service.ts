@@ -491,6 +491,7 @@ export function buildMoneyActions(input: {
   adSpend: number;
   cancellationCharges?: number;
   windowLabel?: string;
+  recentAds?: { days: number; spend: number; sales: number; orders: number };
 }): MoneyAction[] {
   const out: MoneyAction[] = [];
   const rupees = (n: number) => `\u20b9${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
@@ -549,12 +550,23 @@ export function buildMoneyActions(input: {
     });
   }
 
+  const ra = input.recentAds;
+  if (ra && ra.spend >= 300 && ra.sales < ra.spend) {
+    out.push({
+      id: "ads-not-paying",
+      level: "HIGH",
+      title: `Ads spent ${rupees(ra.spend)} in ${ra.days} days and brought ${rupees(ra.sales)} in sales`,
+      detail: `That is ${ra.orders} order${ra.orders === 1 ? "" : "s"} from ads. Amazon counts ad sales for up to 7 days, so the newest days can still rise. Check which products are taking the spend before it grows.`,
+      where: "Money"
+    });
+  }
+
   const order = { HIGH: 0, MEDIUM: 1, LOW: 2 } as const;
   return out.sort((a, b) => order[a.level] - order[b.level]).slice(0, 5);
 }
 
 export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> {
-  const [summary, cancel, returns] = await Promise.all([getMoneySummary({ sellerId, brand: "BOTH" }), getCancelRate(sellerId, 30), getReturnsByReason(sellerId, 90)]);
+  const [summary, cancel, returns, ads] = await Promise.all([getMoneySummary({ sellerId, brand: "BOTH" }), getCancelRate(sellerId, 30), getReturnsByReason(sellerId, 90), getAdsSummary(sellerId, 7)]);
   return buildMoneyActions({
     cancel,
     returns,
@@ -563,6 +575,82 @@ export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> 
     profitBeforeAds: summary.totals.profitBeforeAds ?? 0,
     adSpend: summary.totals.adSpend ?? 0,
     cancellationCharges: summary.accountLevel.items.filter((i) => /cancellation/i.test(i.label)).reduce((a, i) => a + i.amount, 0),
-    windowLabel: `${summary.window.startDate} to ${summary.window.endDate}`
+    windowLabel: `${summary.window.startDate} to ${summary.window.endDate}`,
+    recentAds: { days: 7, spend: ads.totals.spend, sales: ads.totals.sales, orders: ads.totals.orders }
   });
+}
+
+// Ads view: last N days of Amazon Ads, by day and by product. Read only.
+export type AdDay = { day: string; cost: number; sales: number; orders: number; clicks: number };
+export type AdsSummary = {
+  days: number;
+  totals: { spend: number; sales: number; orders: number; clicks: number; acosPercent: number | null; costPerOrder: number | null };
+  byDay: AdDay[];
+  products: Array<{ sku: string; name: string; spend: number; sales: number; orders: number }>;
+  latestDay: string | null;
+};
+
+export function summariseAds(byDay: AdDay[], products: Array<{ sku: string; name: string; spend: number; sales: number; orders: number }>, days: number): AdsSummary {
+  const sorted = [...byDay].sort((a, b) => (a.day < b.day ? 1 : -1));
+  const spend = sorted.reduce((a, d) => a + d.cost, 0);
+  const sales = sorted.reduce((a, d) => a + d.sales, 0);
+  const orders = sorted.reduce((a, d) => a + d.orders, 0);
+  const clicks = sorted.reduce((a, d) => a + d.clicks, 0);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    days,
+    totals: { spend: r2(spend), sales: r2(sales), orders, clicks, acosPercent: sales > 0 ? r2((spend / sales) * 100) : null, costPerOrder: orders > 0 ? r2(spend / orders) : null },
+    byDay: sorted.map((d) => ({ ...d, cost: r2(d.cost), sales: r2(d.sales) })),
+    products: [...products].map((p) => ({ ...p, spend: r2(p.spend), sales: r2(p.sales) })).sort((a, b) => b.spend - a.spend),
+    latestDay: sorted[0]?.day ?? null
+  };
+}
+
+export async function getAdsSummary(sellerId: string, days = 14): Promise<AdsSummary> {
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  type R = { report_date: string; cost: number | string | null; sales: number | string | null; orders: number | string | null; clicks: number | string | null; advertised_sku?: string | null };
+  const load = async (table: string, columns: string): Promise<R[]> => {
+    const out: R[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from(table).select(columns).eq("seller_id", sellerId).gte("report_date", since).range(from, from + 999);
+      if (error) throw new Error("Could not load ads.");
+      const page = (data ?? []) as unknown as R[];
+      out.push(...page);
+      if (page.length < 1000) break;
+    }
+    return out;
+  };
+  const [campaignRows, productRows] = await Promise.all([
+    load("amazon_ads_campaign_daily_metrics", "report_date, cost, sales, orders, clicks"),
+    load("amazon_ads_advertised_product_daily_metrics", "report_date, cost, sales, orders, clicks, advertised_sku")
+  ]);
+  const aggregate = (rows: R[]) => {
+    const m = new Map<string, AdDay>();
+    for (const r of rows) {
+      const day = String(r.report_date).slice(0, 10);
+      const d = m.get(day) ?? { day, cost: 0, sales: 0, orders: 0, clicks: 0 };
+      d.cost += num(r.cost); d.sales += num(r.sales); d.orders += num(r.orders); d.clicks += num(r.clicks);
+      m.set(day, d);
+    }
+    return m;
+  };
+  const a = aggregate(campaignRows);
+  const b = aggregate(productRows);
+  const byDay: AdDay[] = [];
+  for (const day of new Set([...a.keys(), ...b.keys()])) {
+    const x = a.get(day);
+    const y = b.get(day);
+    byDay.push(!x ? (y as AdDay) : !y ? x : y.cost > x.cost ? y : x); // the report with more spend wins; never summed
+  }
+  const bySku = new Map<string, { spend: number; sales: number; orders: number }>();
+  for (const r of productRows) {
+    if (!r.advertised_sku) continue;
+    const e = bySku.get(r.advertised_sku) ?? { spend: 0, sales: 0, orders: 0 };
+    e.spend += num(r.cost); e.sales += num(r.sales); e.orders += num(r.orders);
+    bySku.set(r.advertised_sku, e);
+  }
+  const { data: names } = await supabase.from("amazon_sp_listings").select("sku, product_name").eq("seller_id", sellerId);
+  const nameOf = new Map((names ?? []).map((n: { sku: string; product_name: string | null }) => [n.sku, n.product_name ?? n.sku]));
+  const products = [...bySku].map(([sku, e]) => ({ sku, name: nameOf.get(sku) ?? sku, ...e }));
+  return summariseAds(byDay, products, days);
 }
