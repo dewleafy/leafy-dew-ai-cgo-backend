@@ -843,3 +843,34 @@ export async function getWeeklyComparison(sellerId: string): Promise<{ thisWeek:
     note: "Profit is not compared week by week because Amazon pays out settlements about a week late. Ad sales are credited for up to 7 days, so ad cost per order for the newest days can still improve."
   };
 }
+
+// Morning snapshot: yesterday and the last 7 days in a few plain numbers.
+export type MorningDay = { orders: number; sales: number; adSpend: number; adOrders: number };
+export function buildMorningSnapshot(days: Map<string, MorningDay>, yesterday: string, weekDays: string[]): { yesterday: MorningDay; last7: MorningDay } {
+  const zero = (): MorningDay => ({ orders: 0, sales: 0, adSpend: 0, adOrders: 0 });
+  const add = (a: MorningDay, b: MorningDay): MorningDay => ({ orders: a.orders + b.orders, sales: a.sales + b.sales, adSpend: a.adSpend + b.adSpend, adOrders: a.adOrders + b.adOrders });
+  const r = (d: MorningDay): MorningDay => ({ ...d, sales: Math.round(d.sales), adSpend: Math.round(d.adSpend) });
+  return { yesterday: r(days.get(yesterday) ?? zero()), last7: r(weekDays.reduce((acc, d) => add(acc, days.get(d) ?? zero()), zero())) };
+}
+
+export async function getMorningSnapshot(sellerId: string) {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const todayMs = Date.parse(ymd(Date.now()));
+  const weekDays = Array.from({ length: 7 }, (_, i) => ymd(todayMs - (i + 1) * dayMs));
+  const [{ data: orders, error }, ads, cancel] = await Promise.all([
+    supabase.from("amazon_sp_orders").select("order_status, order_total_amount, purchase_date").eq("seller_id", sellerId).gte("purchase_date", `${weekDays[6]}T00:00:00Z`).lte("purchase_date", `${weekDays[0]}T23:59:59Z`),
+    getAdsSummary(sellerId, 9),
+    getCancelRate(sellerId, 30)
+  ]);
+  if (error) throw new Error("Could not load the morning snapshot.");
+  const days = new Map<string, MorningDay>();
+  const day = (k: string): MorningDay => { const d = days.get(k) ?? { orders: 0, sales: 0, adSpend: 0, adOrders: 0 }; days.set(k, d); return d; };
+  for (const o of (orders ?? []) as Array<{ order_status: string | null; order_total_amount: number | string | null; purchase_date: string }>) {
+    if (/cancel+ed/i.test(o.order_status ?? "")) continue;
+    const d = day(String(o.purchase_date).slice(0, 10));
+    d.orders += 1; d.sales += num(o.order_total_amount);
+  }
+  for (const a of ads.byDay) { const d = day(a.day); d.adSpend += a.cost; d.adOrders += a.orders; }
+  return { yesterdayDate: weekDays[0], adsLatestDay: ads.latestDay, ...buildMorningSnapshot(days, weekDays[0], weekDays), cancel };
+}

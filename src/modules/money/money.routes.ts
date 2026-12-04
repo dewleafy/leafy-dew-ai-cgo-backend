@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { asyncHandler } from "../../utils/async-handler";
-import { createAdLimitProposalsController, getWeeklyComparisonController, getAdLimitsController, getAdsSummaryController, getCancelRateController, getMoneyActionsController, getReturnsByReasonController, getMoneySummaryController } from "./money.controller";
+import { getMorningSnapshotController, createAdLimitProposalsController, getWeeklyComparisonController, getAdLimitsController, getAdsSummaryController, getCancelRateController, getMoneyActionsController, getReturnsByReasonController, getMoneySummaryController } from "./money.controller";
 
 export const moneyRouter = Router();
 
@@ -12,3 +12,4 @@ moneyRouter.get("/ads", asyncHandler(getAdsSummaryController));
 moneyRouter.get("/ad-limits", asyncHandler(getAdLimitsController));
 moneyRouter.post("/ad-limit-proposals", asyncHandler(createAdLimitProposalsController));
 moneyRouter.get("/weekly", asyncHandler(getWeeklyComparisonController));
+moneyRouter.get("/morning", asyncHandler(getMorningSnapshotController));
