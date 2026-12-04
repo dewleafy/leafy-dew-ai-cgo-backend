@@ -94,4 +94,6 @@ const rcn = buildMoneySummaryFromLines({ ...base, lines: [...lines, cancelLine a
 const rcz2 = buildMoneySummaryFromLines({ ...base, lines: [...lines, cancelLine as never], brand: "ZIRO_KART" });
 t("charges with no product are listed separately", rcn.accountLevel.items.some((i) => i.label.includes("cancellation") && near(i.amount, 100)) && near(rcn.accountLevel.total, 100 + (buildMoneySummaryFromLines({ ...base, lines }).accountLevel.total)), JSON.stringify(rcn.accountLevel));
 t("brand views do not show account-level charges", rcz2.accountLevel.total === 0 && rcz2.accountLevel.items.length === 0);
+const actsC = buildMoneyActions({ cancel: cr, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 100, adSpend: 10, cancellationCharges: 1566.22, windowLabel: "31 Oct to 29 Nov" });
+t("cancel suggestion shows the rupees charged", actsC[0].detail.includes("1,566") && actsC[0].detail.includes("31 Oct to 29 Nov"), actsC[0].detail);
 process.exit(failed ? 1 : 0);

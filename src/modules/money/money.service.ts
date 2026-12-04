@@ -489,6 +489,8 @@ export function buildMoneyActions(input: {
   productsNeedingCost: number;
   profitBeforeAds: number;
   adSpend: number;
+  cancellationCharges?: number;
+  windowLabel?: string;
 }): MoneyAction[] {
   const out: MoneyAction[] = [];
   const rupees = (n: number) => `\u20b9${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
@@ -500,7 +502,7 @@ export function buildMoneyActions(input: {
       id: "cancel-rate",
       level: cancel.level === "AT_RISK" ? "HIGH" : "MEDIUM",
       title: `Cancel rate is ${cancel.ratePercent}% (Amazon wants under ${cancel.targetPercent}%)`,
-      detail: `${cancel.cancelled} of ${cancel.orders} orders in ${cancel.days} days were cancelled. Ship every order on time and check why the cancelled ones failed, or Amazon can switch off your offers.`,
+      detail: `${cancel.cancelled} of ${cancel.orders} orders in ${cancel.days} days were cancelled.${input.cancellationCharges && input.cancellationCharges > 0 ? ` Amazon charged ${rupees(input.cancellationCharges)} for cancellations${input.windowLabel ? ` (${input.windowLabel})` : ""}.` : ""} Check why they were cancelled and ship every order on time, or Amazon can switch off your offers.`,
       where: "Money"
     });
   }
@@ -559,6 +561,8 @@ export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> 
     products: summary.products,
     productsNeedingCost: summary.totals.productsNeedingCost,
     profitBeforeAds: summary.totals.profitBeforeAds ?? 0,
-    adSpend: summary.totals.adSpend ?? 0
+    adSpend: summary.totals.adSpend ?? 0,
+    cancellationCharges: summary.accountLevel.items.filter((i) => /cancellation/i.test(i.label)).reduce((a, i) => a + i.amount, 0),
+    windowLabel: `${summary.window.startDate} to ${summary.window.endDate}`
   });
 }
