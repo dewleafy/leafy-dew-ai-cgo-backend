@@ -12,6 +12,7 @@ export type MoneyProductRow = {
   amazonFees: number; // closing fee, refund commission, Easy Ship charge, postage and GST on these fees (a cost)
   productAndPackagingCost: number | null; // null when no cost has been entered for this product
   profitBeforeAds: number | null;
+  adSpend: number | null; // ad spend Amazon Ads attributes to this product in the window (null when none recorded)
   profitPerUnit: number | null;
   marginPercent: number | null;
   status: "PROFIT" | "LOSS" | "NEEDS_COST_DATA";
@@ -49,6 +50,7 @@ export type MoneySummaryResponse = {
   window: { startDate: string; endDate: string };
   availableData: { earliest: string | null; latest: string | null; isStale: boolean };
   brand: MoneyBrandFilter;
+  adSpendSource: "ADS_REPORTS" | "SETTLEMENT";
   totals: MoneyTotals;
   perRs100: MoneyRupeeSplit | null;
   products: MoneyProductRow[];

@@ -62,4 +62,14 @@ const rl = buildMoneySummaryFromLines({ ...base, lines, brand: "LEAFY_DEW" });
 t("Leafy Dew view shows only the Buddha set", rl.products.length === 1 && rl.products[0].sku === BUDH);
 t("brand detection", brandOf("Ziro Kart_LD25GP002WS_New", null) === "Ziro Kart" && brandOf("WR-JQYD-GFQE", "Leafy Dew Test Tube") === "Leafy Dew");
 t("stale data is flagged", r.availableData.isStale === true);
+// Ad spend counted by spend day from the Ads reports (instead of the settlement invoice lines)
+const ads = { total: 300, bySku: new Map([[TT, 180], [BUDH, 50]]) };
+const ra = buildMoneySummaryFromLines({ ...base, lines, ads });
+t("ads reports replace the settlement invoice lines", near(ra.totals.adSpend, 300) && ra.adSpendSource === "ADS_REPORTS", String(ra.totals.adSpend));
+t("profit after ads uses the ads-report total", near(ra.totals.profitAfterAds, ra.totals.profitBeforeAds - 300));
+t("each product shows its own ad spend", near(ra.products.find((p) => p.sku === TT)?.adSpend, 180) && near(ra.products.find((p) => p.sku === BUDH)?.adSpend, 50));
+const rza = buildMoneySummaryFromLines({ ...base, lines, brand: "ZIRO_KART", ads });
+t("brand view counts only that brand's ads", near(rza.totals.adSpend, 180), String(rza.totals.adSpend));
+const rfb = buildMoneySummaryFromLines({ ...base, lines, ads: null });
+t("no ads reports falls back to the settlement lines", near(rfb.totals.adSpend, 2371.1) && rfb.adSpendSource === "SETTLEMENT");
 process.exit(failed ? 1 : 0);

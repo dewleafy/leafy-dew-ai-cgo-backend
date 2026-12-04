@@ -9,7 +9,9 @@ import { MoneyBrandFilter, MoneyProductRow, MoneyRupeeSplit, MoneySummaryRespons
 //   postage, cancellation charges, and the GST on those fees (treated as a cost, to stay on the safe side).
 // - Not counted: GST collected from buyers (Product Tax) and TCS. They pass through the account
 //   (TCS is reclaimed later), so they are not profit or loss. They do appear in "cash movement".
-// - Ad spend comes from the "Cost of Advertising" lines in the settlement, for the whole account.
+// - Ad spend is counted on the day it was spent, from Amazon Ads' daily reports (the invoice lines in the
+//   settlement arrive weeks later). If there are no ad reports for the window, the settlement's
+//   "Cost of Advertising" lines are used instead.
 
 const DEFAULT_WINDOW_DAYS = 30;
 
@@ -36,7 +38,7 @@ const CAVEATS = [
   "Numbers come from Amazon's settlement lines. An order that was sold in this window but is settled later does not show yet, and a refund that is paid out after the window is not counted here.",
   "GST collected from buyers and TCS are left out of profit. Amazon fees include their GST, counted as a cost.",
   "A returned unit is counted as back in stock: only the repackaging cost (Rs 10 unless set otherwise) is lost. Damaged returns that Amazon repays through a SAFE-T claim are not tracked yet.",
-  "Ad spend is the account total from the settlement. It is not split by product yet.",
+  "Ad spend is counted on the day it was spent, from your Amazon Ads reports. Per-product ad spend only covers ads Amazon tags to a product, so product ads can add up to a little less than the account total.",
   "A product with no product cost shows \"Needs cost\" instead of a guessed profit."
 ];
 
@@ -57,6 +59,37 @@ function dateKey(iso: string | null): string | null {
 export function brandOf(sku: string, productName: string | null): "Leafy Dew" | "Ziro Kart" {
   const text = `${sku} ${productName ?? ""}`.toLowerCase();
   return text.includes("ziro") ? "Ziro Kart" : "Leafy Dew";
+}
+
+export type AdData = { total: number; bySku: Map<string, number> };
+
+// Ad spend by day: the three Amazon Ads daily tables overlap and some lag behind, so for each day the
+// highest of the three is used (never summed). Per-product spend comes from the advertised-product report.
+async function loadAdData(sellerId: string, startDate: string, endDate: string): Promise<AdData | null> {
+  const tables = ["amazon_ads_campaign_daily_metrics", "amazon_ads_advertised_product_daily_metrics", "amazon_ads_search_term_daily_metrics"];
+  const perDay = new Map<string, number>();
+  const bySku = new Map<string, number>();
+  let anyRows = false;
+  for (const table of tables) {
+    const days = new Map<string, number>();
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const columns = table === "amazon_ads_advertised_product_daily_metrics" ? "report_date, cost, advertised_sku" : "report_date, cost";
+      const { data, error } = await supabase.from(table).select(columns).eq("seller_id", sellerId).gte("report_date", startDate).lte("report_date", endDate).range(from, from + pageSize - 1);
+      if (error) throw new Error("Could not load ad spend.");
+      const page = (data ?? []) as unknown as Array<{ report_date: string; cost: number | string | null; advertised_sku?: string | null }>;
+      for (const r of page) {
+        anyRows = true;
+        const key = String(r.report_date).slice(0, 10);
+        days.set(key, (days.get(key) ?? 0) + num(r.cost));
+        if (table === "amazon_ads_advertised_product_daily_metrics" && r.advertised_sku) bySku.set(r.advertised_sku, (bySku.get(r.advertised_sku) ?? 0) + num(r.cost));
+      }
+      if (page.length < pageSize) break;
+    }
+    for (const [day, cost] of days) perDay.set(day, Math.max(perDay.get(day) ?? 0, cost));
+  }
+  if (!anyRows) return null;
+  return { total: [...perDay.values()].reduce((a, b) => a + b, 0), bySku };
 }
 
 function isShippingDescription(description: string): boolean {
@@ -140,6 +173,7 @@ export function buildMoneySummaryFromLines(input: {
   window: { startDate: string; endDate: string };
   available: { earliest: string | null; latest: string | null };
   today: string;
+  ads?: AdData | null;
 }): MoneySummaryResponse {
   const { lines, costs, names, brand } = input;
 
@@ -237,6 +271,7 @@ export function buildMoneySummaryFromLines(input: {
       amazonFees: round2(p.fees),
       productAndPackagingCost: costTotal === null ? null : round2(costTotal),
       profitBeforeAds: profit === null ? null : round2(profit),
+      adSpend: input.ads && input.ads.bySku.has(p.sku) ? round2(input.ads.bySku.get(p.sku) as number) : null,
       profitPerUnit: profit === null || p.unitsSold <= 0 ? null : round2(profit / p.unitsSold),
       marginPercent: profit === null || p.revenue <= 0 ? null : round2((profit / p.revenue) * 100),
       status: profit === null ? "NEEDS_COST_DATA" : profit >= 0 ? "PROFIT" : "LOSS"
@@ -252,7 +287,16 @@ export function buildMoneySummaryFromLines(input: {
   const fees = sum((r) => r.amazonFees) - (showAccountLevel ? accountAdjustments : 0);
   const costTotal = sum((r) => r.productAndPackagingCost ?? 0);
   const profitBeforeAds = rows.filter((r) => r.profitBeforeAds !== null).reduce((a, r) => a + (r.profitBeforeAds as number), 0) + (showAccountLevel ? accountAdjustments : 0);
-  const ads = showAccountLevel ? adSpend : 0;
+  const adsAccount = input.ads ? input.ads.total : adSpend;
+  let adsBrand = 0;
+  if (input.ads) {
+    for (const [sku, v] of input.ads.bySku) {
+      const b = brandOf(sku, costs.get(sku)?.name ?? names.get(sku) ?? null);
+      if ((brand === "LEAFY_DEW" && b === "Leafy Dew") || (brand === "ZIRO_KART" && b === "Ziro Kart")) adsBrand += v;
+    }
+  }
+  // "Both" shows the whole account; a single brand shows the ads Amazon tags to that brand's products.
+  const ads = showAccountLevel ? adsAccount : adsBrand;
   const orderIds = new Set<string>();
   for (const p of products.values()) { if (rows.some((r) => r.sku === p.sku)) p.orderIds.forEach((o) => orderIds.add(o)); }
 
@@ -309,6 +353,7 @@ export function buildMoneySummaryFromLines(input: {
     window: input.window,
     availableData: { earliest: input.available.earliest, latest, isStale },
     brand,
+    adSpendSource: input.ads ? "ADS_REPORTS" : "SETTLEMENT",
     totals,
     perRs100,
     products: rows,
@@ -329,6 +374,6 @@ export async function getMoneySummary(input: { sellerId: string; startDate?: str
     startDate = new Date(Date.parse(endDate) - (DEFAULT_WINDOW_DAYS - 1) * 86400000).toISOString().slice(0, 10);
   }
 
-  const [lines, costs, names] = await Promise.all([loadAllLines(sellerId, startDate, endDate), loadCosts(sellerId), loadListingNames(sellerId)]);
-  return buildMoneySummaryFromLines({ lines, costs, names, brand: input.brand ?? "BOTH", window: { startDate, endDate }, available, today });
+  const [lines, costs, names, ads] = await Promise.all([loadAllLines(sellerId, startDate, endDate), loadCosts(sellerId), loadListingNames(sellerId), loadAdData(sellerId, startDate, endDate)]);
+  return buildMoneySummaryFromLines({ lines, costs, names, brand: input.brand ?? "BOTH", window: { startDate, endDate }, available, today, ads });
 }
