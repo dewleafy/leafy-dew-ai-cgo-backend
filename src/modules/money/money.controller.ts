@@ -1,0 +1,31 @@
+import { Request, Response } from "express";
+import { z } from "zod";
+import { logger } from "../../utils/logger";
+import { getMoneySummary } from "./money.service";
+import { MoneyBrandFilter } from "./money.types";
+
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must use YYYY-MM-DD format");
+
+export async function getMoneySummaryController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  const rawBrand = typeof req.query.brand === "string" ? req.query.brand.trim().toUpperCase() : "BOTH";
+  const brand: MoneyBrandFilter = rawBrand === "LEAFY_DEW" || rawBrand === "ZIRO_KART" ? rawBrand : "BOTH";
+  try {
+    const rawStart = typeof req.query.startDate === "string" ? req.query.startDate.trim() : "";
+    const rawEnd = typeof req.query.endDate === "string" ? req.query.endDate.trim() : "";
+    const result = await getMoneySummary({
+      sellerId,
+      brand,
+      startDate: rawStart && rawEnd ? dateSchema.parse(rawStart) : undefined,
+      endDate: rawStart && rawEnd ? dateSchema.parse(rawEnd) : undefined
+    });
+    res.json({ ok: true, sellerId, ...result });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ ok: false, message: "Dates must use YYYY-MM-DD format." });
+      return;
+    }
+    logger.warn("Money summary failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    res.status(500).json({ ok: false, message: "Could not load the Money view. Check that settlement data has synced." });
+  }
+}

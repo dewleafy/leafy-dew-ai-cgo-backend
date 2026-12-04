@@ -14,7 +14,8 @@
     "test:strategic-layer": "tsx scripts/strategic-layer.test.ts",
     "test:playbooks": "tsx scripts/playbooks.test.ts",
     "test:brand-health": "tsx scripts/brand-health.test.ts",
-    "test:listing-details": "tsx scripts/listing-details.test.ts"
+    "test:listing-details": "tsx scripts/listing-details.test.ts",
+    "test:money": "tsx scripts/money.test.ts"
   },
   "keywords": [
     "amazon-sp-api",
