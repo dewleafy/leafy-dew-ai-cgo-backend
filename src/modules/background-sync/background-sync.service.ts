@@ -542,7 +542,7 @@ async function runScheduledOrdersSync(sellerId: string): Promise<string> {
   }
 }
 
-// Returns report: why customers sent things back. Read only (asks Amazon for a report, nothing is changed). At most every 12 hours.
+// Returns report: why customers sent things back. Last 30 days only (Amazon fails the report for 90 days). Read only. At most every 12 hours.
 const RETURNS_MIN_GAP_MS = 12 * 60 * 60 * 1000;
 let lastReturnsRunAt = 0;
 
@@ -550,8 +550,8 @@ async function runScheduledReturnsSync(sellerId: string): Promise<string> {
   if (Date.now() - lastReturnsRunAt < RETURNS_MIN_GAP_MS) return "Returns: checked recently, skipped.";
   lastReturnsRunAt = Date.now();
   try {
-    const result: any = await syncAmazonSpReturnsReport({ sellerId, days: 90 });
-    return `Returns: ${result.syncedCount ?? result.syncedLines ?? result.synced ?? 0} line(s) saved.`;
+    const result: any = await syncAmazonSpReturnsReport({ sellerId, days: 30 });
+    return `Returns: ${result.syncedReturns ?? 0} line(s) saved.`;
   } catch (error) {
     logger.warn("Scheduled returns sync failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     return "Returns: sync failed (see logs).";
