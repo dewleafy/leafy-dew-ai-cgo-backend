@@ -1,0 +1,65 @@
+import { buildMoneySummaryFromLines, brandOf } from "../src/modules/money/money.service";
+
+let failed = 0;
+const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
+const near = (a: number | null | undefined, b: number) => a !== null && a !== undefined && Math.abs(a - b) < 0.011;
+
+type L = { amazon_order_id: string | null; transaction_type: string; amount_type: string | null; amount_description: string; amount: number; sku: string | null; quantity_purchased: number | null; posted_date: string };
+const d = "2026-10-01T00:00:00Z";
+const l = (o: string | null, type: string, at: string | null, desc: string, amount: number, sku: string | null = null, q: number | null = null): L =>
+  ({ amazon_order_id: o, transaction_type: type, amount_type: at, amount_description: desc, amount, sku, quantity_purchased: q, posted_date: d });
+
+const TT = "Ziro kart_LD25TTP002_New";
+const BUDH = "LD-26-BUDH-04-001";
+const lines: L[] = [
+  // A: order refunded (real pattern from the settlement)
+  l("A", "Order", "ItemPrice", "Principal", 211.02, BUDH, 1), l("A", "Order", "ItemFees", "Fixed closing fee", -2, BUDH, 1), l("A", "Order", "ItemFees", "Fixed closing fee IGST", -0.36, BUDH, 1),
+  l("A", "Order", "ItemPrice", "Product Tax", 37.98, BUDH, 1), l("A", "Order", "ItemTCS", "TCS-IGST", -1.05, BUDH, 1),
+  l("A", "Refund", "ItemPrice", "Principal", -211.02, BUDH), l("A", "Refund", "ItemFees", "Refund commission", -50, BUDH), l("A", "Refund", "ItemFees", "Refund commission IGST", -9, BUDH),
+  l("A", "other-transaction", "other-transaction", "Amazon Easy Ship Charges", -59), l("A", "other-transaction", "other-transaction", "MFNPostagePurchaseCompleteIGST", -10.62),
+  // B: two units, one order
+  l("B", "Order", "ItemPrice", "Principal", 845.76, TT, 2), l("B", "Order", "ItemFees", "Fixed closing fee", -44, TT, 2), l("B", "Order", "ItemFees", "Fixed closing fee IGST", -7.92, TT, 2),
+  l("B", "other-transaction", "other-transaction", "Amazon Easy Ship Charges", -79), l("B", "other-transaction", "other-transaction", "MFNPostagePurchaseCompleteIGST", -14.22),
+  // C: promo, then refunded
+  l("C", "Order", "ItemPrice", "Principal", 422.88, TT, 1), l("C", "Order", "ItemFees", "Fixed closing fee", -23, TT, 1), l("C", "Order", "ItemFees", "Fixed closing fee IGST", -4.14, TT, 1), l("C", "Order", "Promotion", "Promo rebates", -42.29, TT, 1),
+  l("C", "Refund", "ItemPrice", "Principal", -422.88, TT), l("C", "Refund", "ItemFees", "Refund commission", -75, TT), l("C", "Refund", "ItemFees", "Refund commission IGST", -13.5, TT), l("C", "Refund", "Promotion", "Promo rebates", 42.29, TT),
+  l("C", "other-transaction", "other-transaction", "Amazon Easy Ship Charges", -79), l("C", "other-transaction", "other-transaction", "MFNPostagePurchaseCompleteIGST", -14.22),
+  // account level
+  l(null, "ServiceFee", "Cost of Advertising", "TransactionTotalAmount", -2371.1),
+  l(null, "other-transaction", "other-transaction", "Fee Adjustment", 65.31),
+  l(null, "other-transaction", "other-transaction", "Payable to Amazon", -1747.3)
+];
+const noCostLines: L[] = [l("D", "Order", "ItemPrice", "Principal", 100, "NOCOST", 1), l("D", "Order", "ItemFees", "Fixed closing fee", -10, "NOCOST", 1)];
+const costs = new Map([[TT, { name: "Test Tube Planter", cost: 90, packaging: 15, repack: 10 }], [BUDH, { name: "Buddha set", cost: 40, packaging: 10, repack: 10 }]]);
+const base = { costs, names: new Map<string, string>(), brand: "BOTH" as const, window: { startDate: "2026-09-17", endDate: "2026-10-07" }, available: { earliest: "2026-09-05", latest: "2026-10-07" }, today: "2026-12-04" };
+
+const r = buildMoneySummaryFromLines({ ...base, lines });
+const tt = r.products.find((p) => p.sku === TT)!;
+const bu = r.products.find((p) => p.sku === BUDH)!;
+t("test tube revenue (promo and refund cancel out on C)", near(tt.revenue, 845.76), String(tt.revenue));
+t("test tube fees = B 145.14 + C 208.86", near(tt.amazonFees, 354), String(tt.amazonFees));
+t("test tube units sold 3, returned 1", tt.unitsSold === 3 && tt.unitsReturned === 1);
+t("test tube cost = 2 kept x 105 + 1 returned x 10", near(tt.productAndPackagingCost, 220), String(tt.productAndPackagingCost));
+t("test tube profit 271.76", near(tt.profitBeforeAds, 271.76), String(tt.profitBeforeAds));
+t("buddha refunded order loses 140.98", near(bu.profitBeforeAds, -140.98) && bu.status === "LOSS", String(bu.profitBeforeAds));
+t("GST on sale and TCS are not income", near(bu.revenue, 0));
+t("ad spend 2371.10", near(r.totals.adSpend, 2371.1), String(r.totals.adSpend));
+t("profit before ads includes fee adjustment 65.31", near(r.totals.profitBeforeAds, 271.76 - 140.98 + 65.31), String(r.totals.profitBeforeAds));
+t("profit after ads", near(r.totals.profitAfterAds, 271.76 - 140.98 + 65.31 - 2371.1), String(r.totals.profitAfterAds));
+t("payable to Amazon is not a cost", near(r.totals.amazonFees, 354 + 130.98 - 65.31), String(r.totals.amazonFees));
+t("cash movement counts every line", near(r.totals.cashMovement, lines.reduce((a, x) => a + x.amount, 0)), String(r.totals.cashMovement));
+const s = r.perRs100!;
+t("per Rs 100 adds up to 100", s && near(s.productCost + s.packagingCost + s.amazonFees + s.shipping + s.returnsAndOther + s.profitBeforeAds, 100), JSON.stringify(s));
+
+const rc = buildMoneySummaryFromLines({ ...base, lines: [...lines, ...noCostLines] });
+const nc = rc.products.find((p) => p.sku === "NOCOST")!;
+t("product without cost shows NEEDS_COST_DATA, no guessed profit", nc.status === "NEEDS_COST_DATA" && nc.profitBeforeAds === null);
+t("missing cost is counted and per Rs 100 is hidden", rc.totals.productsNeedingCost === 1 && rc.perRs100 === null);
+
+const rz = buildMoneySummaryFromLines({ ...base, lines, brand: "ZIRO_KART" });
+t("Ziro Kart view hides Leafy Dew product and account-level ads", rz.products.length === 1 && rz.totals.adSpend === 0);
+const rl = buildMoneySummaryFromLines({ ...base, lines, brand: "LEAFY_DEW" });
+t("Leafy Dew view shows only the Buddha set", rl.products.length === 1 && rl.products[0].sku === BUDH);
+t("brand detection", brandOf("Ziro Kart_LD25GP002WS_New", null) === "Ziro Kart" && brandOf("WR-JQYD-GFQE", "Leafy Dew Test Tube") === "Leafy Dew");
+t("stale data is flagged", r.availableData.isStale === true);
+process.exit(failed ? 1 : 0);
