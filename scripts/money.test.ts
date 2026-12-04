@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows, buildMorningSnapshot, brandMatches, validateAdRules } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows, buildMorningSnapshot, brandMatches, validateAdRules, buildContentQueue } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -133,4 +133,11 @@ t("rules: selling limit above the other limit is refused", !validateAdRules({ ad
 t("rules: nonsense is refused", !validateAdRules({ adLimitSelling: "abc", adLimitOther: 60, sellingOrders: 5 }).ok && !validateAdRules({ adLimitSelling: 30, adLimitOther: 5000, sellingOrders: 5 }).ok && !validateAdRules({ adLimitSelling: 30, adLimitOther: 60, sellingOrders: 2.5 }).ok);
 const custom = evaluateAdLimits([{ sku: "S", name: "Seller", spend: 200, orders: 4 }], new Map([["S", 4]]), { adLimitSelling: 40, adLimitOther: 90, sellingOrders: 4 });
 t("rules: custom limits are used (4 orders counts as selling, 200/4 = 50 vs limit 40)", custom[0].selling === true && custom[0].limitPerOrder === 40 && custom[0].status === "OVER", JSON.stringify(custom[0]));
+const cq = buildContentQueue(
+  [{ id: "1", sku: "Ziro kart_A", product_name: "Ziro bag", draft_type: "TITLE", reason: "short", status: "DRAFTED" }, { id: "2", sku: "LD1", product_name: "Leafy mat", draft_type: "BULLETS", reason: null, status: "DRAFTED" }, { id: "3", sku: "LD2", product_name: "x", draft_type: "T", reason: null, status: "REJECTED" }],
+  [{ id: "a", planned_date: "2026-12-01", platform: "INSTAGRAM", format: "REEL", caption: "old approved", status: "APPROVED", product_asin: null }, { id: "b", planned_date: "2026-12-10", platform: "INSTAGRAM", format: "REEL", caption: "later approved", status: "APPROVED", product_asin: null }, { id: "c", planned_date: "2026-12-06", platform: "FACEBOOK", format: "POST", caption: "needs review", status: "PENDING_APPROVAL", product_asin: null }],
+  "2026-12-04");
+t("content: counts waiting listing, waiting social, upcoming approved", cq.waitingListing === 2 && cq.waitingSocial === 1 && cq.approvedUpcomingSocial === 1, JSON.stringify(cq));
+t("content: past approved posts are skipped and waiting items come first", cq.items.length === 4 && cq.items[0].waiting && !cq.items[cq.items.length - 1].waiting);
+t("content: brand filter limits listing drafts", buildContentQueue([{ id: "1", sku: "Ziro kart_A", product_name: "Ziro bag", draft_type: "T", reason: null, status: "DRAFTED" }, { id: "2", sku: "LD1", product_name: "Leafy mat", draft_type: "T", reason: null, status: "DRAFTED" }], [], "2026-12-04", "Ziro Kart").waitingListing === 1);
 process.exit(failed ? 1 : 0);

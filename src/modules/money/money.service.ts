@@ -936,3 +936,54 @@ export async function getMorningSnapshot(sellerId: string, brand: MoneyBrandFilt
   for (const a of ads.byDay) { const d = day(a.day); d.adSpend += a.cost; d.adOrders += a.orders; }
   return { brand, yesterdayDate: weekDays[0], adsLatestDay: ads.latestDay, ...buildMorningSnapshot(days, weekDays[0], weekDays), cancel };
 }
+
+
+function short(text: string, max = 60): string {
+  return text.length > max ? `${text.slice(0, max - 3).trim()}...` : text;
+}
+
+// ---- Content queue: what is waiting for your review (read-only) ----
+export type ContentItem = { kind: "LISTING" | "SOCIAL"; id: string; title: string; detail: string; waiting: boolean; when: string | null };
+export type ContentQueue = {
+  waitingListing: number;
+  waitingSocial: number;
+  approvedUpcomingSocial: number;
+  items: ContentItem[];
+};
+
+export type ListingDraftRow = { id: string; sku: string | null; product_name: string | null; draft_type: string | null; reason: string | null; status: string };
+export type SocialDraftRow = { id: string; planned_date: string | null; platform: string | null; format: string | null; caption: string | null; status: string; product_asin: string | null };
+
+export function buildContentQueue(listing: ListingDraftRow[], social: SocialDraftRow[], today: string, brand: MoneyBrandFilter = "BOTH", asinBrand: Map<string, string> = new Map()): ContentQueue {
+  const items: ContentItem[] = [];
+  let waitingListing = 0;
+  let waitingSocial = 0;
+  let approvedUpcomingSocial = 0;
+  for (const d of listing) {
+    if (d.status !== "DRAFTED") continue;
+    if (!brandMatches(brand, d.sku ?? "", d.product_name ?? "")) continue;
+    waitingListing += 1;
+    items.push({ kind: "LISTING", id: d.id, title: short(d.product_name ?? d.sku ?? "Listing", 60), detail: (d.draft_type ?? "Listing change").replace(/_/g, " ").toLowerCase() + (d.reason ? ": " + short(d.reason, 90) : ""), waiting: true, when: null });
+  }
+  for (const d of social) {
+    if (d.status === "REJECTED") continue;
+    const approved = d.status === "APPROVED";
+    const upcoming = !!d.planned_date && d.planned_date >= today;
+    if (approved && !upcoming) continue;
+    const productBrand = d.product_asin ? asinBrand.get(d.product_asin) : undefined;
+    if (brand !== "BOTH" && productBrand && productBrand !== brand) continue;
+    if (approved) approvedUpcomingSocial += 1; else waitingSocial += 1;
+    items.push({ kind: "SOCIAL", id: d.id, title: `${d.platform ?? "Social"} ${d.format ?? "post"}`.trim(), detail: short(d.caption ?? "", 100), waiting: !approved, when: d.planned_date });
+  }
+  items.sort((a, b) => Number(b.waiting) - Number(a.waiting) || (a.when ?? "9999").localeCompare(b.when ?? "9999"));
+  return { waitingListing, waitingSocial, approvedUpcomingSocial, items: items.slice(0, 30) };
+}
+
+export async function getContentQueue(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<ContentQueue> {
+  const [l, so] = await Promise.all([
+    supabase.from("listing_optimization_drafts").select("id, sku, product_name, draft_type, reason, status").eq("seller_id", sellerId).eq("status", "DRAFTED").limit(200),
+    supabase.from("social_post_drafts").select("id, planned_date, platform, format, caption, status, product_asin").eq("seller_id", sellerId).neq("status", "REJECTED").order("planned_date", { ascending: true }).limit(200)
+  ]);
+  const today = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  return buildContentQueue((l.data ?? []) as ListingDraftRow[], (so.data ?? []) as SocialDraftRow[], today, brand);
+}
