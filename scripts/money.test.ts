@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -72,4 +72,7 @@ const rza = buildMoneySummaryFromLines({ ...base, lines, brand: "ZIRO_KART", ads
 t("brand view counts only that brand's ads", near(rza.totals.adSpend, 180), String(rza.totals.adSpend));
 const rfb = buildMoneySummaryFromLines({ ...base, lines, ads: null });
 t("no ads reports falls back to the settlement lines", near(rfb.totals.adSpend, 2371.1) && rfb.adSpendSource === "SETTLEMENT");
+const cr = computeCancelRate(["Shipped", "Shipped", "Canceled", "Cancelled", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped"]);
+t("cancel rate 2 of 18 = 11.11% and at risk", cr.cancelled === 2 && near(cr.ratePercent, 11.11) && cr.level === "AT_RISK", JSON.stringify(cr));
+t("no orders gives 0% and OK", computeCancelRate([]).level === "OK");
 process.exit(failed ? 1 : 0);
