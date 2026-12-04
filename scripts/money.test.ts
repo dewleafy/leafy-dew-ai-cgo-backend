@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -75,4 +75,13 @@ t("no ads reports falls back to the settlement lines", near(rfb.totals.adSpend, 
 const cr = computeCancelRate(["Shipped", "Shipped", "Canceled", "Cancelled", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped", "Shipped"]);
 t("cancel rate 2 of 18 = 11.11% and at risk", cr.cancelled === 2 && near(cr.ratePercent, 11.11) && cr.level === "AT_RISK", JSON.stringify(cr));
 t("no orders gives 0% and OK", computeCancelRate([]).level === "OK");
+const rr = summariseReturns([
+  { sku: "A", product_name: "Tube A", reason: "CR-DEFECTIVE", quantity: 1 },
+  { sku: "A", product_name: "Tube A", reason: "CR-DEFECTIVE", quantity: 1 },
+  { sku: "A", product_name: "Tube A", reason: "UND-UNKNOWN", quantity: 1 },
+  { sku: "B", product_name: "Pot B", reason: "CR-NOT_COMPATIBLE", quantity: null }
+]);
+t("returns total and top reason", rr.totalUnits === 4 && rr.reasons[0].label === "Defective or does not work" && rr.reasons[0].units === 2 && near(rr.reasons[0].percent, 50));
+t("returns grouped per product, worst first", rr.products[0].sku === "A" && rr.products[0].units === 3 && rr.products[0].topReason === "Defective or does not work" && rr.products[1].units === 1);
+t("unknown reason code is made readable", returnReasonLabel("CR-SOME_NEW_THING") === "Some new thing" && returnReasonLabel(null) === "No reason given");
 process.exit(failed ? 1 : 0);

@@ -395,3 +395,69 @@ export async function getCancelRate(sellerId: string, days = 30): Promise<Cancel
   if (error) throw new Error("Could not load orders for the cancel rate.");
   return computeCancelRate((data ?? []).map((r: { order_status: string | null }) => r.order_status), days);
 }
+
+// Returns by reason: Amazon's reason codes in plain English, per product.
+const RETURN_REASON_LABELS: Record<string, string> = {
+  "CR-DEFECTIVE": "Defective or does not work",
+  "CR-SWITCHEROO": "Different from the listing",
+  "CR-NOT_COMPATIBLE": "Does not fit or not compatible",
+  "CR-DAMAGED_BY_FC": "Damaged before dispatch",
+  "CR-DAMAGED_BY_CARRIER": "Damaged in transit",
+  "CR-QUALITY_UNACCEPTABLE": "Quality not acceptable",
+  "CR-MISSING_PARTS": "Parts missing",
+  "CR-NO_REASON_GIVEN": "No reason given",
+  "CR-UNWANTED_ITEM": "No longer wanted",
+  "CR-ORDERED_WRONG_ITEM": "Ordered the wrong item",
+  "CR-FOUND_BETTER_PRICE": "Found a better price",
+  "CR-MISSED_ESTIMATED_DELIVERY": "Arrived late",
+  "CR-UNAUTHORIZED_PURCHASE": "Did not order it",
+  "CR-EXTRA_ITEM": "Received an extra item",
+  "CR-WRONG_ITEM": "Received the wrong item",
+  "UND-UNKNOWN": "No reason given"
+};
+
+export function returnReasonLabel(code: string | null): string {
+  const key = (code ?? "").trim().toUpperCase();
+  if (!key) return "No reason given";
+  return RETURN_REASON_LABELS[key] ?? key.replace(/^(CR|UND)-/, "").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
+}
+
+export type ReturnRow = { sku: string | null; product_name: string | null; reason: string | null; quantity: number | null };
+export type ReturnsByReason = {
+  totalUnits: number;
+  reasons: Array<{ label: string; units: number; percent: number }>;
+  products: Array<{ sku: string; name: string; units: number; topReason: string; reasons: Array<{ label: string; units: number }> }>;
+};
+
+export function summariseReturns(rows: ReturnRow[]): ReturnsByReason {
+  const byReason = new Map<string, number>();
+  const byProduct = new Map<string, { name: string; units: number; reasons: Map<string, number> }>();
+  let totalUnits = 0;
+  for (const row of rows) {
+    const units = row.quantity && row.quantity > 0 ? row.quantity : 1;
+    const label = returnReasonLabel(row.reason);
+    totalUnits += units;
+    byReason.set(label, (byReason.get(label) ?? 0) + units);
+    const sku = row.sku ?? "Unknown SKU";
+    const entry = byProduct.get(sku) ?? { name: row.product_name ?? sku, units: 0, reasons: new Map<string, number>() };
+    entry.units += units;
+    entry.reasons.set(label, (entry.reasons.get(label) ?? 0) + units);
+    byProduct.set(sku, entry);
+  }
+  const sortDesc = <T extends { units: number }>(a: T, b: T) => b.units - a.units;
+  return {
+    totalUnits,
+    reasons: [...byReason].map(([label, units]) => ({ label, units, percent: totalUnits ? Math.round((units / totalUnits) * 1000) / 10 : 0 })).sort(sortDesc),
+    products: [...byProduct].map(([sku, e]) => {
+      const reasons = [...e.reasons].map(([label, units]) => ({ label, units })).sort(sortDesc);
+      return { sku, name: e.name, units: e.units, topReason: reasons[0]?.label ?? "No reason given", reasons };
+    }).sort(sortDesc)
+  };
+}
+
+export async function getReturnsByReason(sellerId: string, days = 90): Promise<ReturnsByReason & { days: number }> {
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase.from("amazon_sp_returns").select("sku, product_name, reason, quantity").eq("seller_id", sellerId).gte("return_date", since);
+  if (error) throw new Error("Could not load returns.");
+  return { days, ...summariseReturns((data ?? []) as ReturnRow[]) };
+}
