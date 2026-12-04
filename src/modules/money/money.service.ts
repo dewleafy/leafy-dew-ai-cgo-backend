@@ -377,3 +377,21 @@ export async function getMoneySummary(input: { sellerId: string; startDate?: str
   const [lines, costs, names, ads] = await Promise.all([loadAllLines(sellerId, startDate, endDate), loadCosts(sellerId), loadListingNames(sellerId), loadAdData(sellerId, startDate, endDate)]);
   return buildMoneySummaryFromLines({ lines, costs, names, brand: input.brand ?? "BOTH", window: { startDate, endDate }, available, today, ads });
 }
+
+// Cancel rate: Amazon marks the account "At Risk" when seller-cancelled orders pass 2% of orders (30 days).
+export type CancelRate = { orders: number; cancelled: number; ratePercent: number; level: "OK" | "WATCH" | "AT_RISK"; targetPercent: number; days: number };
+
+export function computeCancelRate(statuses: Array<string | null>, days = 30): CancelRate {
+  const orders = statuses.length;
+  const cancelled = statuses.filter((s) => /cancel+ed/i.test(s ?? "")).length;
+  const ratePercent = orders === 0 ? 0 : Math.round((cancelled / orders) * 10000) / 100;
+  const level = ratePercent > 2 ? "AT_RISK" : ratePercent > 1 ? "WATCH" : "OK";
+  return { orders, cancelled, ratePercent, level, targetPercent: 2, days };
+}
+
+export async function getCancelRate(sellerId: string, days = 30): Promise<CancelRate> {
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase.from("amazon_sp_orders").select("order_status").eq("seller_id", sellerId).gte("purchase_date", since);
+  if (error) throw new Error("Could not load orders for the cancel rate.");
+  return computeCancelRate((data ?? []).map((r: { order_status: string | null }) => r.order_status), days);
+}

@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../utils/logger";
-import { getMoneySummary } from "./money.service";
+import { getCancelRate, getMoneySummary } from "./money.service";
 import { MoneyBrandFilter } from "./money.types";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must use YYYY-MM-DD format");
@@ -27,5 +27,15 @@ export async function getMoneySummaryController(req: Request, res: Response): Pr
     }
     logger.warn("Money summary failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not load the Money view. Check that settlement data has synced." });
+  }
+}
+
+export async function getCancelRateController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  try {
+    res.json({ ok: true, sellerId, ...(await getCancelRate(sellerId, 30)) });
+  } catch (error) {
+    logger.warn("Cancel rate failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    res.status(500).json({ ok: false, message: "Could not load the cancel rate." });
   }
 }
