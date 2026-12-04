@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows, buildMorningSnapshot } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -123,4 +123,7 @@ t("weekly: more orders and sales are better", wv("orders") === "BETTER" && wv("s
 t("weekly: less ad spend, returns and cancellations are better", wv("adSpend") === "BETTER" && wv("returns") === "BETTER" && wv("cancelled") === "BETTER");
 t("weekly: ad cost per order 100 vs 250 is better", wk.find((r) => r.key === "adCostPerOrder")?.thisWeek === 100 && wk.find((r) => r.key === "adCostPerOrder")?.lastWeek === 250 && wv("adCostPerOrder") === "BETTER");
 t("weekly: spend with no ad orders is worse, equal is same", buildWeeklyRows({ orders: 1, sales: 1, cancelled: 0, adSpend: 100, adOrders: 0, adSales: 0, returns: 0 }, { orders: 1, sales: 1, cancelled: 0, adSpend: 100, adOrders: 2, adSales: 100, returns: 0 }).filter((r) => ["adCostPerOrder", "orders"].includes(r.key)).map((r) => r.verdict).join() === "SAME,WORSE");
+const mm = new Map([["2026-12-03", { orders: 2, sales: 900.4, adSpend: 194, adOrders: 0 }], ["2026-12-02", { orders: 3, sales: 1200, adSpend: 157.15, adOrders: 1 }]]);
+const ms = buildMorningSnapshot(mm, "2026-12-03", ["2026-12-03", "2026-12-02", "2026-12-01"]);
+t("morning: yesterday and 7-day totals", ms.yesterday.orders === 2 && ms.yesterday.sales === 900 && ms.last7.orders === 5 && ms.last7.adSpend === 351 && buildMorningSnapshot(new Map(), "x", ["x"]).yesterday.orders === 0);
 process.exit(failed ? 1 : 0);
