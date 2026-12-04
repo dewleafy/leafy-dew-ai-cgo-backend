@@ -476,6 +476,7 @@ export function buildMoneyActions(input: {
   const out: MoneyAction[] = [];
   const rupees = (n: number) => `\u20b9${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
   const { cancel, returns } = input;
+  const short = (name: string) => (name.length > 48 ? `${name.slice(0, 45).trim()}...` : name);
 
   if (cancel.level !== "OK") {
     out.push({
@@ -492,7 +493,7 @@ export function buildMoneyActions(input: {
     out.push({
       id: "returns-hotspot",
       level: "HIGH",
-      title: `${worst.name} has ${worst.units} of your ${returns.totalUnits} returns`,
+      title: `${short(worst.name)} has ${worst.units} of your ${returns.totalUnits} returns`,
       detail: `Main reason: ${worst.topReason.toLowerCase()}. Fix this product before pushing more sales or ads to it.`,
       where: "Money"
     });
@@ -513,7 +514,7 @@ export function buildMoneyActions(input: {
     out.push({
       id: "losing-product",
       level: "MEDIUM",
-      title: `${losing.productName ?? losing.sku} lost ${rupees(losing.profitBeforeAds)} before ads`,
+      title: `${short(losing.productName ?? losing.sku)} lost ${rupees(losing.profitBeforeAds)} before ads`,
       detail: "Returns or fees are eating the profit. Check its price and return reasons.",
       where: "Money"
     });
