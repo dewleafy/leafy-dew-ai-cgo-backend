@@ -492,6 +492,7 @@ export function buildMoneyActions(input: {
   cancellationCharges?: number;
   windowLabel?: string;
   recentAds?: { days: number; spend: number; sales: number; orders: number };
+  adLimits?: AdLimitRow[];
 }): MoneyAction[] {
   const out: MoneyAction[] = [];
   const rupees = (n: number) => `\u20b9${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
@@ -561,12 +562,24 @@ export function buildMoneyActions(input: {
     });
   }
 
+  const over = (input.adLimits ?? []).filter((r) => r.status === "OVER");
+  if (over.length > 0) {
+    const worst = over[0];
+    out.push({
+      id: "ads-over-limit",
+      level: "MEDIUM",
+      title: `${over.length} ad product${over.length === 1 ? " is" : "s are"} over your ad limit`,
+      detail: `Biggest spender over the limit: ${short(worst.name)} (${rupees(worst.spend)}). ${worst.suggestion}`,
+      where: "Money"
+    });
+  }
+
   const order = { HIGH: 0, MEDIUM: 1, LOW: 2 } as const;
   return out.sort((a, b) => order[a.level] - order[b.level]).slice(0, 5);
 }
 
 export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> {
-  const [summary, cancel, returns, ads] = await Promise.all([getMoneySummary({ sellerId, brand: "BOTH" }), getCancelRate(sellerId, 30), getReturnsByReason(sellerId, 90), getAdsSummary(sellerId, 7)]);
+  const [summary, cancel, returns, ads, limits] = await Promise.all([getMoneySummary({ sellerId, brand: "BOTH" }), getCancelRate(sellerId, 30), getReturnsByReason(sellerId, 90), getAdsSummary(sellerId, 7), getAdLimits(sellerId)]);
   return buildMoneyActions({
     cancel,
     returns,
@@ -576,7 +589,8 @@ export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> 
     adSpend: summary.totals.adSpend ?? 0,
     cancellationCharges: summary.accountLevel.items.filter((i) => /cancellation/i.test(i.label)).reduce((a, i) => a + i.amount, 0),
     windowLabel: `${summary.window.startDate} to ${summary.window.endDate}`,
-    recentAds: { days: 7, spend: ads.totals.spend, sales: ads.totals.sales, orders: ads.totals.orders }
+    recentAds: { days: 7, spend: ads.totals.spend, sales: ads.totals.sales, orders: ads.totals.orders },
+    adLimits: limits.rows
   });
 }
 
@@ -653,4 +667,70 @@ export async function getAdsSummary(sellerId: string, days = 14): Promise<AdsSum
   const nameOf = new Map((names ?? []).map((n: { sku: string; product_name: string | null }) => [n.sku, n.product_name ?? n.sku]));
   const products = [...bySku].map(([sku, e]) => ({ sku, name: nameOf.get(sku) ?? sku, ...e }));
   return summariseAds(byDay, products, days);
+}
+
+// Ad limits (your rules): a product that sells (5+ orders in 14 days) may spend up to Rs 30 of ads per order;
+// every other product up to Rs 60 per order. Suggestions only; nothing is changed on Amazon.
+export const AD_LIMIT_SELLING = 30;
+export const AD_LIMIT_OTHER = 60;
+export const SELLING_ORDERS_IN_14_DAYS = 5;
+
+export type AdLimitRow = {
+  sku: string;
+  name: string;
+  spend: number;
+  totalOrders: number;
+  adOrders: number;
+  selling: boolean;
+  limitPerOrder: number;
+  spendPerOrder: number | null;
+  status: "OVER" | "WATCH" | "OK";
+  suggestion: string;
+};
+
+export function evaluateAdLimits(
+  products: Array<{ sku: string; name: string; spend: number; orders: number }>,
+  ordersBySku: Map<string, number>
+): AdLimitRow[] {
+  const order = { OVER: 0, WATCH: 1, OK: 2 } as const;
+  return products
+    .filter((p) => p.spend > 0)
+    .map((p): AdLimitRow => {
+      const totalOrders = ordersBySku.get(p.sku) ?? 0;
+      const selling = totalOrders >= SELLING_ORDERS_IN_14_DAYS;
+      const limitPerOrder = selling ? AD_LIMIT_SELLING : AD_LIMIT_OTHER;
+      const spendPerOrder = totalOrders > 0 ? Math.round((p.spend / totalOrders) * 100) / 100 : null;
+      let status: AdLimitRow["status"];
+      if (spendPerOrder === null) status = p.spend > limitPerOrder ? "OVER" : "WATCH";
+      else status = spendPerOrder > limitPerOrder ? "OVER" : spendPerOrder > limitPerOrder * 0.8 ? "WATCH" : "OK";
+      const suggestion =
+        status === "OK" ? "Within your limit."
+        : spendPerOrder === null ? (status === "OVER" ? "Spent more than one order's allowance with no orders. Suggest pausing or cutting the bid (needs your approval)." : "No orders yet but still within one order's allowance. Watch it.")
+        : status === "OVER" ? `Spending about Rs ${Math.round(spendPerOrder)} per order against your Rs ${limitPerOrder} limit. Suggest lowering the bid or pausing (needs your approval).`
+        : `Close to your Rs ${limitPerOrder} limit. Watch it.`;
+      return { sku: p.sku, name: p.name, spend: Math.round(p.spend * 100) / 100, totalOrders, adOrders: p.orders, selling, limitPerOrder, spendPerOrder, status, suggestion };
+    })
+    .sort((a, b) => order[a.status] - order[b.status] || b.spend - a.spend);
+}
+
+export async function getAdLimits(sellerId: string): Promise<{ days: number; rows: AdLimitRow[] }> {
+  const days = 14;
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const ads = await getAdsSummary(sellerId, days);
+  const { data: orders, error } = await supabase.from("amazon_sp_orders").select("amazon_order_id, order_status").eq("seller_id", sellerId).gte("purchase_date", since);
+  if (error) throw new Error("Could not load orders for ad limits.");
+  const live = (orders ?? []).filter((o: { order_status: string | null }) => !/cancel+ed/i.test(o.order_status ?? "")).map((o: { amazon_order_id: string }) => o.amazon_order_id);
+  const perSku = new Map<string, Set<string>>();
+  for (let i = 0; i < live.length; i += 150) {
+    const { data: items, error: itemError } = await supabase.from("amazon_sp_order_items").select("sku, amazon_order_id").eq("seller_id", sellerId).in("amazon_order_id", live.slice(i, i + 150));
+    if (itemError) throw new Error("Could not load order items for ad limits.");
+    for (const it of (items ?? []) as Array<{ sku: string | null; amazon_order_id: string }>) {
+      if (!it.sku) continue;
+      const set = perSku.get(it.sku) ?? new Set<string>();
+      set.add(it.amazon_order_id);
+      perSku.set(it.sku, set);
+    }
+  }
+  const ordersBySku = new Map([...perSku].map(([sku, set]) => [sku, set.size]));
+  return { days, rows: evaluateAdLimits(ads.products, ordersBySku) };
 }

@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../utils/logger";
-import { getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
+import { getAdLimits, getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
 import { MoneyBrandFilter } from "./money.types";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must use YYYY-MM-DD format");
@@ -67,5 +67,15 @@ export async function getAdsSummaryController(req: Request, res: Response): Prom
   } catch (error) {
     logger.warn("Ads summary failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not load ads." });
+  }
+}
+
+export async function getAdLimitsController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  try {
+    res.json({ ok: true, sellerId, ...(await getAdLimits(sellerId)) });
+  } catch (error) {
+    logger.warn("Ad limits failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    res.status(500).json({ ok: false, message: "Could not check ad limits." });
   }
 }

@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -102,4 +102,15 @@ t("ads: no sales gives no ACOS; products sorted by spend", summariseAds([{ day: 
 const actsAd = buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 100, adSpend: 10, recentAds: { days: 7, spend: 658, sales: 313, orders: 1 } });
 t("ads spending more than they sell is flagged HIGH", actsAd.length === 1 && actsAd[0].id === "ads-not-paying" && actsAd[0].level === "HIGH" && actsAd[0].title.includes("658"), JSON.stringify(actsAd));
 t("small or paying ad spend is not flagged", buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 1000, adSpend: 10, recentAds: { days: 7, spend: 200, sales: 100, orders: 1 } }).length === 0);
+const lim = evaluateAdLimits(
+  [{ sku: "S", name: "Seller", spend: 467, orders: 4 }, { sku: "N", name: "NoOrders", spend: 91, orders: 0 }, { sku: "T", name: "Tiny", spend: 40, orders: 0 }, { sku: "G", name: "Good", spend: 100, orders: 0 }, { sku: "Z", name: "Zero", spend: 0, orders: 0 }],
+  new Map([["S", 8], ["G", 2]])
+);
+const byS = (k: string) => lim.find((r) => r.sku === k);
+t("selling product: Rs 30 limit, 467/8 = 58 is over", byS("S")?.selling === true && byS("S")?.limitPerOrder === 30 && byS("S")?.status === "OVER");
+t("non-selling product: Rs 60 limit; 100/2 = 50 is watch", byS("G")?.selling === false && byS("G")?.limitPerOrder === 60 && byS("G")?.status === "WATCH", JSON.stringify(byS("G")));
+t("no orders: over after one order's allowance, watch below it", byS("N")?.status === "OVER" && byS("T")?.status === "WATCH" && !byS("Z"));
+t("over-limit rows sort first", lim[0].status === "OVER");
+const actsLim = buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 1000, adSpend: 10, adLimits: lim });
+t("over-limit ads produce a suggestion", actsLim.some((a) => a.id === "ads-over-limit" && a.title.startsWith("2 ad products")), JSON.stringify(actsLim.map((a) => a.title)));
 process.exit(failed ? 1 : 0);
