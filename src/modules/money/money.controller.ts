@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../utils/logger";
-import { getMorningSnapshot, createAdLimitProposals, getWeeklyComparison, getAdLimits, getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
+import { getAdRules, saveAdRules, validateAdRules, getMorningSnapshot, createAdLimitProposals, getWeeklyComparison, getAdLimits, getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
 import { MoneyBrandFilter } from "./money.types";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must use YYYY-MM-DD format");
@@ -112,5 +112,25 @@ export async function getMorningSnapshotController(req: Request, res: Response):
   } catch (error) {
     logger.warn("Morning snapshot failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not load the morning snapshot." });
+  }
+}
+
+export async function getRulesController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  res.json({ ok: true, sellerId, rules: await getAdRules(sellerId) });
+}
+
+export async function saveRulesController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  const check = validateAdRules((req.body ?? {}) as Record<string, unknown>);
+  if (!check.ok) {
+    res.status(400).json({ ok: false, message: check.message });
+    return;
+  }
+  try {
+    res.json({ ok: true, sellerId, rules: await saveAdRules(sellerId, check.rules) });
+  } catch (error) {
+    logger.warn("Saving rules failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    res.status(500).json({ ok: false, message: "Could not save your rules." });
   }
 }
