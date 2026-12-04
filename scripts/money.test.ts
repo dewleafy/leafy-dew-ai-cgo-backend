@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -113,4 +113,5 @@ t("no orders: over after one order's allowance, watch below it", byS("N")?.statu
 t("over-limit rows sort first", lim[0].status === "OVER");
 const actsLim = buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 1000, adSpend: 10, adLimits: lim });
 t("over-limit ads produce a suggestion", actsLim.some((a) => a.id === "ads-over-limit" && a.title.startsWith("2 ad products")), JSON.stringify(actsLim.map((a) => a.title)));
+t("only over-limit products with no orders become proposals", proposalCandidates(lim).map((r) => r.sku).join() === "N", proposalCandidates(lim).map((r) => r.sku).join());
 process.exit(failed ? 1 : 0);
