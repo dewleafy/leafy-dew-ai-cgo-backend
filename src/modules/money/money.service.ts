@@ -1,4 +1,5 @@
 import { supabase } from "../../db/supabase";
+import { ensureActionLedgerAction } from "../action-ledger/action-ledger.service";
 import { MoneyBrandFilter, MoneyProductRow, MoneyRupeeSplit, MoneySummaryResponse, MoneyTotals } from "./money.types";
 
 // Money view (slice 2): real profit from Amazon's own settlement lines plus the product and
@@ -733,4 +734,44 @@ export async function getAdLimits(sellerId: string): Promise<{ days: number; row
   }
   const ordersBySku = new Map([...perSku].map(([sku, set]) => [sku, set.size]));
   return { days, rows: evaluateAdLimits(ads.products, ordersBySku) };
+}
+
+// Turns "over limit with no orders" ad products into approval items. Nothing is changed on Amazon:
+// the item waits in the approvals list, and live execution stays off (shadow mode).
+export function proposalCandidates(rows: AdLimitRow[]): AdLimitRow[] {
+  return rows.filter((r) => r.status === "OVER" && r.totalOrders === 0);
+}
+
+export async function createAdLimitProposals(sellerId: string): Promise<{ created: number; existing: number; items: Array<{ sku: string; name: string; created: boolean }> }> {
+  const { rows } = await getAdLimits(sellerId);
+  const items: Array<{ sku: string; name: string; created: boolean }> = [];
+  const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  for (const r of proposalCandidates(rows)) {
+    const { data: camps } = await supabase.from("amazon_ads_advertised_product_daily_metrics").select("campaign_name").eq("seller_id", sellerId).eq("advertised_sku", r.sku).gte("report_date", since);
+    const campaigns = [...new Set((camps ?? []).map((c: { campaign_name: string | null }) => c.campaign_name).filter(Boolean))] as string[];
+    const result = await ensureActionLedgerAction({
+      sellerId,
+      source: "SYSTEM",
+      sourceId: `ad-limit:${r.sku}`,
+      actionType: "PAUSE_OR_REDUCE_SPEND_AFTER_APPROVAL",
+      entityType: "SKU",
+      entityId: r.sku,
+      sku: r.sku,
+      title: `Pause or cut ads on ${r.name.length > 60 ? `${r.name.slice(0, 57)}...` : r.name}`,
+      summary: `Spent Rs ${Math.round(r.spend)} on ads in 14 days with no orders. Your limit is Rs ${r.limitPerOrder} per order, so this is already past one order's allowance.`,
+      recommendedAction: "PAUSE_OR_REDUCE_ADS_AFTER_APPROVAL",
+      expectedProfitImpact: Math.round(r.spend),
+      riskLevel: "MEDIUM",
+      confidenceLabel: "MEDIUM",
+      approvalTier: "TIER_2",
+      requiresApproval: true,
+      state: "WAITING_FOR_APPROVAL",
+      approvalStatus: "PENDING",
+      payload: { adSpend14Days: r.spend, orders14Days: r.totalOrders, limitPerOrder: r.limitPerOrder, campaigns, shadowMode: true, externalExecution: false },
+      evidence: { reason: r.suggestion, source: "Amazon Ads daily reports and saved orders, last 14 days" },
+      guardrails: { founderApprovalRequired: true, noAmazonChangeWithoutApproval: true }
+    });
+    items.push({ sku: r.sku, name: r.name, created: result.created });
+  }
+  return { created: items.filter((i) => i.created).length, existing: items.filter((i) => !i.created).length, items };
 }
