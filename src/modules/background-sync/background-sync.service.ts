@@ -1,6 +1,6 @@
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
-import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
+import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpOrders, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
 import { getFirstAmazonAdsProfile } from "../amazon-ads/amazon-ads-profile.service";
 import { getAmazonAdsAccessToken } from "../amazon-ads/amazon-ads-token.service";
 import { AmazonAdsConnection } from "../amazon-ads/amazon-ads.types";
@@ -520,6 +520,22 @@ async function runScheduledSettlementSync(sellerId: string): Promise<string> {
   }
 }
 
+// Orders: the last 7 days of orders and their items, so the Today screen shows what sold. Read only. At most every 2 hours.
+const ORDERS_MIN_GAP_MS = 2 * 60 * 60 * 1000;
+let lastOrdersRunAt = 0;
+
+async function runScheduledOrdersSync(sellerId: string): Promise<string> {
+  if (Date.now() - lastOrdersRunAt < ORDERS_MIN_GAP_MS) return "Orders: checked recently, skipped.";
+  lastOrdersRunAt = Date.now();
+  try {
+    const result = await syncAmazonSpOrders(sellerId, 7);
+    return `Orders: ${result.syncedOrders} order(s), ${result.syncedOrderItems} item(s) saved.`;
+  } catch (error) {
+    logger.warn("Scheduled orders sync failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    return "Orders: sync failed (see logs).";
+  }
+}
+
 // Returns report: why customers sent things back. Read only (asks Amazon for a report, nothing is changed). At most every 12 hours.
 const RETURNS_MIN_GAP_MS = 12 * 60 * 60 * 1000;
 let lastReturnsRunAt = 0;
@@ -553,8 +569,9 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const healthSummary = await runScheduledHealthChecks(sellerId);
     const settlementSummary = await runScheduledSettlementSync(sellerId);
     const returnsSummary = await runScheduledReturnsSync(sellerId);
+    const ordersSummary = await runScheduledOrdersSync(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
