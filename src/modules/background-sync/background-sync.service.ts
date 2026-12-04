@@ -1,6 +1,6 @@
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
-import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpOrders, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
+import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpOrderReport, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
 import { getFirstAmazonAdsProfile } from "../amazon-ads/amazon-ads-profile.service";
 import { getAmazonAdsAccessToken } from "../amazon-ads/amazon-ads-token.service";
 import { AmazonAdsConnection } from "../amazon-ads/amazon-ads.types";
@@ -520,16 +520,22 @@ async function runScheduledSettlementSync(sellerId: string): Promise<string> {
   }
 }
 
-// Orders: the last 7 days of orders and their items, so the Today screen shows what sold. Read only. At most every 2 hours.
-const ORDERS_MIN_GAP_MS = 2 * 60 * 60 * 1000;
+// Orders: Amazon's order REPORT (last 30 days), which lists every order and item. The live Orders API
+// answered "0 orders" for this account even though Amazon showed real orders, so the report is used instead.
+// Read only. At most every 3 hours.
+const ORDERS_MIN_GAP_MS = 3 * 60 * 60 * 1000;
 let lastOrdersRunAt = 0;
 
 async function runScheduledOrdersSync(sellerId: string): Promise<string> {
   if (Date.now() - lastOrdersRunAt < ORDERS_MIN_GAP_MS) return "Orders: checked recently, skipped.";
   lastOrdersRunAt = Date.now();
   try {
-    const result = await syncAmazonSpOrders(sellerId, 7);
-    return `Orders: ${result.syncedOrders} order(s), ${result.syncedOrderItems} item(s) saved.`;
+    const result: any = await syncAmazonSpOrderReport({ sellerId, days: 30 });
+    if (result.status === "PROCESSING") {
+      lastOrdersRunAt = 0; // Amazon is still building the report; look again next cycle
+      return "Orders: Amazon is still preparing the report, will check again.";
+    }
+    return `Orders: ${result.syncedOrders ?? 0} order(s), ${result.syncedOrderItems ?? 0} item(s) saved.`;
   } catch (error) {
     logger.warn("Scheduled orders sync failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     return "Orders: sync failed (see logs).";
