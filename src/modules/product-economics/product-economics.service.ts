@@ -1,4 +1,5 @@
 import { supabase } from "../../db/supabase";
+import { getLearnedSettlementFees, isSettlementFeeLearningOn } from "./settlement-fee-learning.service";
 import { env } from "../../config/env";
 import { logger } from "../../utils/logger";
 import {
@@ -1112,7 +1113,29 @@ export async function getRealAdSpendPerUnit(input: {
   return { adSpendPerUnit: roundTwo(totalCost / totalOrders), windowDays, totalCost, totalOrders, dataAvailable: true };
 }
 
-export async function saveProductEconomics(input: ProductEconomicsInput): Promise<SafeProductEconomicsRow> {
+export async function saveProductEconomics(rawInput: ProductEconomicsInput): Promise<SafeProductEconomicsRow> {
+  // Settlement learning (OFF by default, shadow mode): when SETTLEMENT_FEE_LEARNING=on and this SKU
+  // has at least 3 clean settled orders, use Amazon's real Easy Ship charge instead of a guess and
+  // clear the unverified Rs 10 placeholder and other-fee amounts. Any failure falls back to the original numbers.
+  let input = rawInput;
+  if (isSettlementFeeLearningOn()) {
+    try {
+      const learned = await getLearnedSettlementFees(cleanText(rawInput.sellerId) ?? "default", rawInput.sku);
+      if (learned) {
+        // The saved "other cost" is the owner's entry plus the Rs 10 placeholder added together, and real
+        // settlements show no such extra fee, so learning mode clears both and trusts the settlement.
+        input = {
+          ...rawInput,
+          shippingFeeEstimate: learned.shippingFeeExGst,
+          hiddenOtherFee: 0,
+          otherFees: 0,
+          otherCostPerUnit: 0
+        };
+      }
+    } catch {
+      input = rawInput;
+    }
+  }
   const calculation = calculateProductEconomics(input);
 
   // Enrich with real ad spend right after the pure calculation - see getRealAdSpendPerUnit above.
