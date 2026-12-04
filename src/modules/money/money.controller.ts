@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../utils/logger";
-import { createAdLimitProposals, getAdLimits, getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
+import { createAdLimitProposals, getWeeklyComparison, getAdLimits, getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
 import { MoneyBrandFilter } from "./money.types";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must use YYYY-MM-DD format");
@@ -87,5 +87,15 @@ export async function createAdLimitProposalsController(req: Request, res: Respon
   } catch (error) {
     logger.warn("Ad limit proposals failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not prepare the ad proposals." });
+  }
+}
+
+export async function getWeeklyComparisonController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  try {
+    res.json({ ok: true, sellerId, ...(await getWeeklyComparison(sellerId)) });
+  } catch (error) {
+    logger.warn("Weekly comparison failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    res.status(500).json({ ok: false, message: "Could not load the weekly comparison." });
   }
 }
