@@ -775,3 +775,71 @@ export async function createAdLimitProposals(sellerId: string): Promise<{ create
   }
   return { created: items.filter((i) => i.created).length, existing: items.filter((i) => !i.created).length, items };
 }
+
+// This week vs last week (7 days each, ending yesterday). Profit is left out on purpose:
+// Amazon settlements arrive about a week late, so the newest week's profit would be a guess.
+export type WeekNumbers = { orders: number; sales: number; cancelled: number; adSpend: number; adOrders: number; adSales: number; returns: number };
+export type WeeklyRow = { key: string; label: string; thisWeek: number | null; lastWeek: number | null; unit: "count" | "rupees"; better: "UP" | "DOWN"; verdict: "BETTER" | "WORSE" | "SAME" | "UNKNOWN" };
+
+export function buildWeeklyRows(cur: WeekNumbers, prev: WeekNumbers): WeeklyRow[] {
+  const per = (spend: number, orders: number): number | null => (orders > 0 ? Math.round((spend / orders) * 100) / 100 : null);
+  const defs: Array<{ key: string; label: string; unit: "count" | "rupees"; better: "UP" | "DOWN"; a: number | null; b: number | null }> = [
+    { key: "orders", label: "Orders", unit: "count", better: "UP", a: cur.orders, b: prev.orders },
+    { key: "sales", label: "Sales", unit: "rupees", better: "UP", a: Math.round(cur.sales), b: Math.round(prev.sales) },
+    { key: "adSpend", label: "Ad spend", unit: "rupees", better: "DOWN", a: Math.round(cur.adSpend), b: Math.round(prev.adSpend) },
+    { key: "adCostPerOrder", label: "Ad cost per ad order", unit: "rupees", better: "DOWN", a: per(cur.adSpend, cur.adOrders), b: per(prev.adSpend, prev.adOrders) },
+    { key: "returns", label: "Units returned", unit: "count", better: "DOWN", a: cur.returns, b: prev.returns },
+    { key: "cancelled", label: "Orders cancelled", unit: "count", better: "DOWN", a: cur.cancelled, b: prev.cancelled }
+  ];
+  return defs.map((d) => {
+    let verdict: WeeklyRow["verdict"] = "UNKNOWN";
+    if (d.a !== null && d.b !== null) verdict = d.a === d.b ? "SAME" : (d.a > d.b) === (d.better === "UP") ? "BETTER" : "WORSE";
+    else if (d.key === "adCostPerOrder" && d.a === null && d.b !== null) verdict = "WORSE"; // spent but no ad orders
+    return { key: d.key, label: d.label, thisWeek: d.a, lastWeek: d.b, unit: d.unit, better: d.better, verdict };
+  });
+}
+
+export async function getWeeklyComparison(sellerId: string): Promise<{ thisWeek: { from: string; to: string }; lastWeek: { from: string; to: string }; rows: WeeklyRow[]; note: string }> {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const todayMs = Date.parse(ymd(Date.now()));
+  const win = (fromOffset: number, toOffset: number) => ({ from: ymd(todayMs - fromOffset * dayMs), to: ymd(todayMs - toOffset * dayMs) });
+  const thisWeek = win(7, 1);
+  const lastWeek = win(14, 8);
+  const inWin = (day: string, w: { from: string; to: string }) => day >= w.from && day <= w.to;
+
+  const [{ data: orders, error: oe }, { data: returns, error: re }, ads] = await Promise.all([
+    supabase.from("amazon_sp_orders").select("order_status, order_total_amount, purchase_date").eq("seller_id", sellerId).gte("purchase_date", `${lastWeek.from}T00:00:00Z`).lte("purchase_date", `${thisWeek.to}T23:59:59Z`),
+    supabase.from("amazon_sp_returns").select("quantity, return_date").eq("seller_id", sellerId).gte("return_date", `${lastWeek.from}T00:00:00Z`).lte("return_date", `${thisWeek.to}T23:59:59Z`),
+    getAdsSummary(sellerId, 16)
+  ]);
+  if (oe || re) throw new Error("Could not load the weekly comparison.");
+
+  const empty = (): WeekNumbers => ({ orders: 0, sales: 0, cancelled: 0, adSpend: 0, adOrders: 0, adSales: 0, returns: 0 });
+  const cur = empty();
+  const prev = empty();
+  const pick = (day: string): WeekNumbers | null => (inWin(day, thisWeek) ? cur : inWin(day, lastWeek) ? prev : null);
+
+  for (const o of (orders ?? []) as Array<{ order_status: string | null; order_total_amount: number | string | null; purchase_date: string }>) {
+    const w = pick(String(o.purchase_date).slice(0, 10));
+    if (!w) continue;
+    if (/cancel+ed/i.test(o.order_status ?? "")) { w.cancelled += 1; continue; }
+    w.orders += 1;
+    w.sales += num(o.order_total_amount);
+  }
+  for (const r of (returns ?? []) as Array<{ quantity: number | null; return_date: string }>) {
+    const w = pick(String(r.return_date).slice(0, 10));
+    if (w) w.returns += r.quantity && r.quantity > 0 ? r.quantity : 1;
+  }
+  for (const d of ads.byDay) {
+    const w = pick(d.day);
+    if (!w) continue;
+    w.adSpend += d.cost; w.adOrders += d.orders; w.adSales += d.sales;
+  }
+  return {
+    thisWeek,
+    lastWeek,
+    rows: buildWeeklyRows(cur, prev),
+    note: "Profit is not compared week by week because Amazon pays out settlements about a week late. Ad sales are credited for up to 7 days, so ad cost per order for the newest days can still improve."
+  };
+}

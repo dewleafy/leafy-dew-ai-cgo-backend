@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -114,4 +114,13 @@ t("over-limit rows sort first", lim[0].status === "OVER");
 const actsLim = buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 1000, adSpend: 10, adLimits: lim });
 t("over-limit ads produce a suggestion", actsLim.some((a) => a.id === "ads-over-limit" && a.title.startsWith("2 ad products")), JSON.stringify(actsLim.map((a) => a.title)));
 t("only over-limit products with no orders become proposals", proposalCandidates(lim).map((r) => r.sku).join() === "N", proposalCandidates(lim).map((r) => r.sku).join());
+const wk = buildWeeklyRows(
+  { orders: 6, sales: 2400, cancelled: 0, adSpend: 400, adOrders: 4, adSales: 1600, returns: 2 },
+  { orders: 4, sales: 1800, cancelled: 2, adSpend: 500, adOrders: 2, adSales: 600, returns: 5 }
+);
+const wv = (k: string) => wk.find((r) => r.key === k)?.verdict;
+t("weekly: more orders and sales are better", wv("orders") === "BETTER" && wv("sales") === "BETTER");
+t("weekly: less ad spend, returns and cancellations are better", wv("adSpend") === "BETTER" && wv("returns") === "BETTER" && wv("cancelled") === "BETTER");
+t("weekly: ad cost per order 100 vs 250 is better", wk.find((r) => r.key === "adCostPerOrder")?.thisWeek === 100 && wk.find((r) => r.key === "adCostPerOrder")?.lastWeek === 250 && wv("adCostPerOrder") === "BETTER");
+t("weekly: spend with no ad orders is worse, equal is same", buildWeeklyRows({ orders: 1, sales: 1, cancelled: 0, adSpend: 100, adOrders: 0, adSales: 0, returns: 0 }, { orders: 1, sales: 1, cancelled: 0, adSpend: 100, adOrders: 2, adSales: 100, returns: 0 }).filter((r) => ["adCostPerOrder", "orders"].includes(r.key)).map((r) => r.verdict).join() === "SAME,WORSE");
 process.exit(failed ? 1 : 0);
