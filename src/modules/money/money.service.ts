@@ -165,6 +165,14 @@ type ProductAcc = {
   closingAndCommission: number;
 };
 
+function accountLabel(description: string): string {
+  const d = description.toLowerCase();
+  if (d.includes("cancellation")) return "Order cancellation charges (with GST)";
+  if (d.includes("debt adjustment")) return "Debt adjustment";
+  if (d.includes("fee adjustment")) return "Fee adjustment";
+  return description || "Other account charges";
+}
+
 export function buildMoneySummaryFromLines(input: {
   lines: SettlementLine[];
   costs: Map<string, { name: string | null; cost: number; packaging: number; repack: number }>;
@@ -201,6 +209,7 @@ export function buildMoneySummaryFromLines(input: {
   let cashMovement = 0;
   let adSpend = 0;
   let accountAdjustments = 0;
+  const accountItems = new Map<string, number>();
 
   for (const l of lines) {
     const amount = num(l.amount);
@@ -222,7 +231,12 @@ export function buildMoneySummaryFromLines(input: {
       const total = [...bySku.values()].reduce((a, b) => a + b, 0) || 1;
       targets = [...bySku.entries()].map(([sku, principal]) => [sku, principal / total]);
     }
-    if (targets.length === 0) { accountAdjustments += amount; continue; }
+    if (targets.length === 0) {
+      accountAdjustments += amount;
+      const label = accountLabel(description);
+      accountItems.set(label, (accountItems.get(label) ?? 0) + -amount);
+      continue;
+    }
 
     for (const [sku, share] of targets) {
       const p = acc(sku);
@@ -354,6 +368,9 @@ export function buildMoneySummaryFromLines(input: {
     availableData: { earliest: input.available.earliest, latest, isStale },
     brand,
     adSpendSource: input.ads ? "ADS_REPORTS" : "SETTLEMENT",
+    accountLevel: showAccountLevel
+      ? { total: round2(-accountAdjustments), items: [...accountItems].map(([label, amount]) => ({ label, amount: round2(amount) })).filter((i) => i.amount !== 0).sort((a, b) => b.amount - a.amount) }
+      : { total: 0, items: [] },
     totals,
     perRs100,
     products: rows,

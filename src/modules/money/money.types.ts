@@ -52,6 +52,8 @@ export type MoneySummaryResponse = {
   brand: MoneyBrandFilter;
   adSpendSource: "ADS_REPORTS" | "SETTLEMENT";
   totals: MoneyTotals;
+  // Charges Amazon made that belong to no product (for example order cancellation charges). Positive = a cost. Only filled in the Both view.
+  accountLevel: { total: number; items: Array<{ label: string; amount: number }> };
   perRs100: MoneyRupeeSplit | null;
   products: MoneyProductRow[];
   caveats: string[];
