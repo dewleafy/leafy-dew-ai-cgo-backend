@@ -89,4 +89,9 @@ const acts = buildMoneyActions({ cancel: cr, returns: rr, products: [{ sku: "A",
 t("actions: cancel and returns come first, as HIGH", acts[0].level === "HIGH" && acts.slice(0, 2).map((a) => a.id).sort().join() === "cancel-rate,returns-hotspot", acts.map((a) => a.id).join());
 t("actions: cost, losing product and heavy ads are included", ["needs-cost", "losing-product", "ads-heavy"].every((id) => acts.some((a) => a.id === id)));
 t("actions: nothing to do when all is fine", buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 100, adSpend: 10 }).length === 0);
+const cancelLine = { amazon_order_id: "CANC-1", transaction_type: "Order", amount_type: "Amazon Fees", amount_description: "Order Cancellation Charge", amount: -100, sku: null, quantity_purchased: null, posted_date: "2026-11-10" };
+const rcn = buildMoneySummaryFromLines({ ...base, lines: [...lines, cancelLine as never] });
+const rcz2 = buildMoneySummaryFromLines({ ...base, lines: [...lines, cancelLine as never], brand: "ZIRO_KART" });
+t("charges with no product are listed separately", rcn.accountLevel.items.some((i) => i.label.includes("cancellation") && near(i.amount, 100)) && near(rcn.accountLevel.total, 100 + (buildMoneySummaryFromLines({ ...base, lines }).accountLevel.total)), JSON.stringify(rcn.accountLevel));
+t("brand views do not show account-level charges", rcz2.accountLevel.total === 0 && rcz2.accountLevel.items.length === 0);
 process.exit(failed ? 1 : 0);
