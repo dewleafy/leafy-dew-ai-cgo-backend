@@ -6,6 +6,11 @@ import { MoneyBrandFilter } from "./money.types";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must use YYYY-MM-DD format");
 
+function brandFrom(req: Request): MoneyBrandFilter {
+  const raw = typeof req.query.brand === "string" ? req.query.brand.trim().toUpperCase() : "BOTH";
+  return raw === "LEAFY_DEW" || raw === "ZIRO_KART" ? raw : "BOTH";
+}
+
 export async function getMoneySummaryController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   const rawBrand = typeof req.query.brand === "string" ? req.query.brand.trim().toUpperCase() : "BOTH";
@@ -43,7 +48,7 @@ export async function getCancelRateController(req: Request, res: Response): Prom
 export async function getReturnsByReasonController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   try {
-    res.json({ ok: true, sellerId, ...(await getReturnsByReason(sellerId, 90)) });
+    res.json({ ok: true, sellerId, ...(await getReturnsByReason(sellerId, 90, brandFrom(req))) });
   } catch (error) {
     logger.warn("Returns by reason failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not load returns." });
@@ -53,7 +58,7 @@ export async function getReturnsByReasonController(req: Request, res: Response):
 export async function getMoneyActionsController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   try {
-    res.json({ ok: true, sellerId, actions: await getMoneyActions(sellerId) });
+    res.json({ ok: true, sellerId, actions: await getMoneyActions(sellerId, brandFrom(req)) });
   } catch (error) {
     logger.warn("Money actions failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not build the to-do list." });
@@ -63,7 +68,7 @@ export async function getMoneyActionsController(req: Request, res: Response): Pr
 export async function getAdsSummaryController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   try {
-    res.json({ ok: true, sellerId, ...(await getAdsSummary(sellerId, 14)) });
+    res.json({ ok: true, sellerId, ...(await getAdsSummary(sellerId, 14, brandFrom(req))) });
   } catch (error) {
     logger.warn("Ads summary failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not load ads." });
@@ -73,7 +78,7 @@ export async function getAdsSummaryController(req: Request, res: Response): Prom
 export async function getAdLimitsController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   try {
-    res.json({ ok: true, sellerId, ...(await getAdLimits(sellerId)) });
+    res.json({ ok: true, sellerId, ...(await getAdLimits(sellerId, brandFrom(req))) });
   } catch (error) {
     logger.warn("Ad limits failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not check ad limits." });
@@ -103,7 +108,7 @@ export async function getWeeklyComparisonController(req: Request, res: Response)
 export async function getMorningSnapshotController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   try {
-    res.json({ ok: true, sellerId, ...(await getMorningSnapshot(sellerId)) });
+    res.json({ ok: true, sellerId, ...(await getMorningSnapshot(sellerId, brandFrom(req))) });
   } catch (error) {
     logger.warn("Morning snapshot failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not load the morning snapshot." });

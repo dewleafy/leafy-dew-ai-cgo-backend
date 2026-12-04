@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows, buildMorningSnapshot } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows, buildMorningSnapshot, brandMatches } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -126,4 +126,5 @@ t("weekly: spend with no ad orders is worse, equal is same", buildWeeklyRows({ o
 const mm = new Map([["2026-12-03", { orders: 2, sales: 900.4, adSpend: 194, adOrders: 0 }], ["2026-12-02", { orders: 3, sales: 1200, adSpend: 157.15, adOrders: 1 }]]);
 const ms = buildMorningSnapshot(mm, "2026-12-03", ["2026-12-03", "2026-12-02", "2026-12-01"]);
 t("morning: yesterday and 7-day totals", ms.yesterday.orders === 2 && ms.yesterday.sales === 900 && ms.last7.orders === 5 && ms.last7.adSpend === 351 && buildMorningSnapshot(new Map(), "x", ["x"]).yesterday.orders === 0);
+t("brand matching: Ziro by sku or name, otherwise Leafy Dew", brandMatches("ZIRO_KART", "Ziro kart_LD25TTP002_New", null) && !brandMatches("LEAFY_DEW", "Ziro kart_LD25TTP002_New", null) && brandMatches("LEAFY_DEW", "ABC-123", "Leafy Dew Buddha") && brandMatches("ZIRO_KART", "ABC-123", "Ziro Kart Pot") && brandMatches("BOTH", null, null));
 process.exit(failed ? 1 : 0);

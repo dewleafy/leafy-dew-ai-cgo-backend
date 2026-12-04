@@ -62,6 +62,17 @@ export function brandOf(sku: string, productName: string | null): "Leafy Dew" | 
   return text.includes("ziro") ? "Ziro Kart" : "Leafy Dew";
 }
 
+export function brandMatches(brand: MoneyBrandFilter, sku: string | null, name: string | null): boolean {
+  if (brand === "BOTH") return true;
+  const b = brandOf(sku ?? "", name);
+  return brand === "ZIRO_KART" ? b === "Ziro Kart" : b === "Leafy Dew";
+}
+
+async function loadSkuNames(sellerId: string): Promise<Map<string, string>> {
+  const { data } = await supabase.from("amazon_sp_listings").select("sku, product_name").eq("seller_id", sellerId);
+  return new Map((data ?? []).map((n: { sku: string; product_name: string | null }) => [n.sku, n.product_name ?? n.sku]));
+}
+
 export type AdData = { total: number; bySku: Map<string, number> };
 
 // Ad spend by day: the three Amazon Ads daily tables overlap and some lag behind, so for each day the
@@ -473,15 +484,16 @@ export function summariseReturns(rows: ReturnRow[]): ReturnsByReason {
   };
 }
 
-export async function getReturnsByReason(sellerId: string, days = 90): Promise<ReturnsByReason & { days: number }> {
+export async function getReturnsByReason(sellerId: string, days = 90, brand: MoneyBrandFilter = "BOTH"): Promise<ReturnsByReason & { days: number }> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase.from("amazon_sp_returns").select("sku, product_name, reason, quantity").eq("seller_id", sellerId).gte("return_date", since);
   if (error) throw new Error("Could not load returns.");
-  return { days, ...summariseReturns((data ?? []) as ReturnRow[]) };
+  const rows = ((data ?? []) as ReturnRow[]).filter((r) => brandMatches(brand, r.sku, r.product_name));
+  return { days, ...summariseReturns(rows) };
 }
 
 // "What to do": a few plain-English suggestions. Read only; nothing is changed on Amazon.
-export type MoneyAction = { id: string; level: "HIGH" | "MEDIUM" | "LOW"; title: string; detail: string; where: "Money" | "Products" };
+export type MoneyAction = { id: string; level: "HIGH" | "MEDIUM" | "LOW"; title: string; detail: string; where: "Money" | "Products"; accountWide?: boolean };
 
 export function buildMoneyActions(input: {
   cancel: CancelRate;
@@ -503,6 +515,7 @@ export function buildMoneyActions(input: {
   if (cancel.level !== "OK") {
     out.push({
       id: "cancel-rate",
+      accountWide: true,
       level: cancel.level === "AT_RISK" ? "HIGH" : "MEDIUM",
       title: `Cancel rate is ${cancel.ratePercent}% (Amazon wants under ${cancel.targetPercent}%)`,
       detail: `${cancel.cancelled} of ${cancel.orders} orders in ${cancel.days} days were cancelled.${input.cancellationCharges && input.cancellationCharges > 0 ? ` Amazon charged ${rupees(input.cancellationCharges)} for cancellations${input.windowLabel ? ` (${input.windowLabel})` : ""}.` : ""} Check why they were cancelled and ship every order on time, or Amazon can switch off your offers.`,
@@ -556,6 +569,7 @@ export function buildMoneyActions(input: {
   if (ra && ra.spend >= 300 && ra.sales < ra.spend) {
     out.push({
       id: "ads-not-paying",
+      accountWide: true,
       level: "HIGH",
       title: `Ads spent ${rupees(ra.spend)} in ${ra.days} days and brought ${rupees(ra.sales)} in sales`,
       detail: `That is ${ra.orders} order${ra.orders === 1 ? "" : "s"} from ads. Amazon counts ad sales for up to 7 days, so the newest days can still rise. Check which products are taking the spend before it grows.`,
@@ -579,8 +593,9 @@ export function buildMoneyActions(input: {
   return out.sort((a, b) => order[a.level] - order[b.level]).slice(0, 5);
 }
 
-export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> {
-  const [summary, cancel, returns, ads, limits] = await Promise.all([getMoneySummary({ sellerId, brand: "BOTH" }), getCancelRate(sellerId, 30), getReturnsByReason(sellerId, 90), getAdsSummary(sellerId, 7), getAdLimits(sellerId)]);
+export async function getMoneyActions(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<MoneyAction[]> {
+  const [summary, cancelAll, returns, ads, limits] = await Promise.all([getMoneySummary({ sellerId, brand }), getCancelRate(sellerId, 30), getReturnsByReason(sellerId, 90, brand), getAdsSummary(sellerId, 7, brand), getAdLimits(sellerId, brand)]);
+  const cancel = brand === "BOTH" ? cancelAll : computeCancelRate([]); // the cancel rate is account-wide, so it is not shown in a brand view
   return buildMoneyActions({
     cancel,
     returns,
@@ -590,7 +605,7 @@ export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> 
     adSpend: summary.totals.adSpend ?? 0,
     cancellationCharges: summary.accountLevel.items.filter((i) => /cancellation/i.test(i.label)).reduce((a, i) => a + i.amount, 0),
     windowLabel: `${summary.window.startDate} to ${summary.window.endDate}`,
-    recentAds: { days: 7, spend: ads.totals.spend, sales: ads.totals.sales, orders: ads.totals.orders },
+    recentAds: brand === "BOTH" ? { days: 7, spend: ads.totals.spend, sales: ads.totals.sales, orders: ads.totals.orders } : undefined,
     adLimits: limits.rows
   });
 }
@@ -621,7 +636,7 @@ export function summariseAds(byDay: AdDay[], products: Array<{ sku: string; name
   };
 }
 
-export async function getAdsSummary(sellerId: string, days = 14): Promise<AdsSummary> {
+export async function getAdsSummary(sellerId: string, days = 14, brand: MoneyBrandFilter = "BOTH"): Promise<AdsSummary> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   type R = { report_date: string; cost: number | string | null; sales: number | string | null; orders: number | string | null; clicks: number | string | null; advertised_sku?: string | null };
   const load = async (table: string, columns: string): Promise<R[]> => {
@@ -635,10 +650,14 @@ export async function getAdsSummary(sellerId: string, days = 14): Promise<AdsSum
     }
     return out;
   };
-  const [campaignRows, productRows] = await Promise.all([
+  const [campaignRowsAll, productRowsAll, nameOf] = await Promise.all([
     load("amazon_ads_campaign_daily_metrics", "report_date, cost, sales, orders, clicks"),
-    load("amazon_ads_advertised_product_daily_metrics", "report_date, cost, sales, orders, clicks, advertised_sku")
+    load("amazon_ads_advertised_product_daily_metrics", "report_date, cost, sales, orders, clicks, advertised_sku"),
+    loadSkuNames(sellerId)
   ]);
+  // Campaign rows carry no product, so a brand view counts only what Amazon tags to that brand's products.
+  const productRows = productRowsAll.filter((r) => brandMatches(brand, r.advertised_sku ?? null, r.advertised_sku ? nameOf.get(r.advertised_sku) ?? null : null));
+  const campaignRows = brand === "BOTH" ? campaignRowsAll : [];
   const aggregate = (rows: R[]) => {
     const m = new Map<string, AdDay>();
     for (const r of rows) {
@@ -664,8 +683,6 @@ export async function getAdsSummary(sellerId: string, days = 14): Promise<AdsSum
     e.spend += num(r.cost); e.sales += num(r.sales); e.orders += num(r.orders);
     bySku.set(r.advertised_sku, e);
   }
-  const { data: names } = await supabase.from("amazon_sp_listings").select("sku, product_name").eq("seller_id", sellerId);
-  const nameOf = new Map((names ?? []).map((n: { sku: string; product_name: string | null }) => [n.sku, n.product_name ?? n.sku]));
   const products = [...bySku].map(([sku, e]) => ({ sku, name: nameOf.get(sku) ?? sku, ...e }));
   return summariseAds(byDay, products, days);
 }
@@ -714,10 +731,10 @@ export function evaluateAdLimits(
     .sort((a, b) => order[a.status] - order[b.status] || b.spend - a.spend);
 }
 
-export async function getAdLimits(sellerId: string): Promise<{ days: number; rows: AdLimitRow[] }> {
+export async function getAdLimits(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<{ days: number; rows: AdLimitRow[] }> {
   const days = 14;
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-  const ads = await getAdsSummary(sellerId, days);
+  const ads = await getAdsSummary(sellerId, days, brand);
   const { data: orders, error } = await supabase.from("amazon_sp_orders").select("amazon_order_id, order_status").eq("seller_id", sellerId).gte("purchase_date", since);
   if (error) throw new Error("Could not load orders for ad limits.");
   const live = (orders ?? []).filter((o: { order_status: string | null }) => !/cancel+ed/i.test(o.order_status ?? "")).map((o: { amazon_order_id: string }) => o.amazon_order_id);
@@ -853,24 +870,36 @@ export function buildMorningSnapshot(days: Map<string, MorningDay>, yesterday: s
   return { yesterday: r(days.get(yesterday) ?? zero()), last7: r(weekDays.reduce((acc, d) => add(acc, days.get(d) ?? zero()), zero())) };
 }
 
-export async function getMorningSnapshot(sellerId: string) {
+export async function getMorningSnapshot(sellerId: string, brand: MoneyBrandFilter = "BOTH") {
   const dayMs = 24 * 60 * 60 * 1000;
   const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   const todayMs = Date.parse(ymd(Date.now()));
   const weekDays = Array.from({ length: 7 }, (_, i) => ymd(todayMs - (i + 1) * dayMs));
   const [{ data: orders, error }, ads, cancel] = await Promise.all([
-    supabase.from("amazon_sp_orders").select("order_status, order_total_amount, purchase_date").eq("seller_id", sellerId).gte("purchase_date", `${weekDays[6]}T00:00:00Z`).lte("purchase_date", `${weekDays[0]}T23:59:59Z`),
-    getAdsSummary(sellerId, 9),
+    supabase.from("amazon_sp_orders").select("amazon_order_id, order_status, order_total_amount, purchase_date").eq("seller_id", sellerId).gte("purchase_date", `${weekDays[6]}T00:00:00Z`).lte("purchase_date", `${weekDays[0]}T23:59:59Z`),
+    getAdsSummary(sellerId, 9, brand),
     getCancelRate(sellerId, 30)
   ]);
   if (error) throw new Error("Could not load the morning snapshot.");
+  // In a brand view an order counts when any of its items belongs to that brand.
+  let allowedOrders: Set<string> | null = null;
+  if (brand !== "BOTH") {
+    const names = await loadSkuNames(sellerId);
+    const ids = ((orders ?? []) as Array<{ amazon_order_id?: string }>).map((o) => o.amazon_order_id).filter(Boolean) as string[];
+    allowedOrders = new Set<string>();
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data: items } = await supabase.from("amazon_sp_order_items").select("sku, amazon_order_id").eq("seller_id", sellerId).in("amazon_order_id", ids.slice(i, i + 150));
+      for (const it of (items ?? []) as Array<{ sku: string | null; amazon_order_id: string }>) if (brandMatches(brand, it.sku, it.sku ? names.get(it.sku) ?? null : null)) allowedOrders.add(it.amazon_order_id);
+    }
+  }
   const days = new Map<string, MorningDay>();
   const day = (k: string): MorningDay => { const d = days.get(k) ?? { orders: 0, sales: 0, adSpend: 0, adOrders: 0 }; days.set(k, d); return d; };
-  for (const o of (orders ?? []) as Array<{ order_status: string | null; order_total_amount: number | string | null; purchase_date: string }>) {
+  for (const o of (orders ?? []) as Array<{ amazon_order_id?: string; order_status: string | null; order_total_amount: number | string | null; purchase_date: string }>) {
     if (/cancel+ed/i.test(o.order_status ?? "")) continue;
+    if (allowedOrders && !(o.amazon_order_id && allowedOrders.has(o.amazon_order_id))) continue;
     const d = day(String(o.purchase_date).slice(0, 10));
     d.orders += 1; d.sales += num(o.order_total_amount);
   }
   for (const a of ads.byDay) { const d = day(a.day); d.adSpend += a.cost; d.adOrders += a.orders; }
-  return { yesterdayDate: weekDays[0], adsLatestDay: ads.latestDay, ...buildMorningSnapshot(days, weekDays[0], weekDays), cancel };
+  return { brand, yesterdayDate: weekDays[0], adsLatestDay: ads.latestDay, ...buildMorningSnapshot(days, weekDays[0], weekDays), cancel };
 }
