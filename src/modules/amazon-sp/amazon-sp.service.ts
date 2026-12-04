@@ -2670,7 +2670,20 @@ type SettlementReportParsedResult = {
 // becomes null, not a fabricated date.
 function normalizeSettlementReportDate(value: string | null): string | null {
   if (!value) return null;
-  const parsed = new Date(value);
+  const text = value.trim();
+  if (!text) return null;
+
+  // Amazon.in settlement reports write dates as day.month.year (e.g. "06.10.2026 14:04:56 UTC" is
+  // 6 October 2026). new Date() reads that as 10 June, so parse this format explicitly.
+  const dayFirst = text.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (dayFirst) {
+    const [, day, month, year, hour = "0", minute = "0", second = "0"] = dayFirst;
+    const built = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)));
+    const valid = built.getUTCMonth() === Number(month) - 1 && built.getUTCDate() === Number(day);
+    return valid ? built.toISOString() : null;
+  }
+
+  const parsed = new Date(text);
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
