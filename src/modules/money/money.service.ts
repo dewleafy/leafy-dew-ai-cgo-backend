@@ -461,3 +461,86 @@ export async function getReturnsByReason(sellerId: string, days = 90): Promise<R
   if (error) throw new Error("Could not load returns.");
   return { days, ...summariseReturns((data ?? []) as ReturnRow[]) };
 }
+
+// "What to do": a few plain-English suggestions. Read only; nothing is changed on Amazon.
+export type MoneyAction = { id: string; level: "HIGH" | "MEDIUM" | "LOW"; title: string; detail: string; where: "Money" | "Products" };
+
+export function buildMoneyActions(input: {
+  cancel: CancelRate;
+  returns: ReturnsByReason;
+  products: Array<{ sku: string; productName: string | null; unitsSold: number; profitBeforeAds: number | null; adSpend?: number | null }>;
+  productsNeedingCost: number;
+  profitBeforeAds: number;
+  adSpend: number;
+}): MoneyAction[] {
+  const out: MoneyAction[] = [];
+  const rupees = (n: number) => `\u20b9${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
+  const { cancel, returns } = input;
+
+  if (cancel.level !== "OK") {
+    out.push({
+      id: "cancel-rate",
+      level: cancel.level === "AT_RISK" ? "HIGH" : "MEDIUM",
+      title: `Cancel rate is ${cancel.ratePercent}% (Amazon wants under ${cancel.targetPercent}%)`,
+      detail: `${cancel.cancelled} of ${cancel.orders} orders in ${cancel.days} days were cancelled. Ship every order on time and check why the cancelled ones failed, or Amazon can switch off your offers.`,
+      where: "Money"
+    });
+  }
+
+  const worst = returns.products[0];
+  if (worst && returns.totalUnits > 0 && worst.units >= 3 && worst.units / returns.totalUnits >= 0.4) {
+    out.push({
+      id: "returns-hotspot",
+      level: "HIGH",
+      title: `${worst.name} has ${worst.units} of your ${returns.totalUnits} returns`,
+      detail: `Main reason: ${worst.topReason.toLowerCase()}. Fix this product before pushing more sales or ads to it.`,
+      where: "Money"
+    });
+  }
+
+  if (input.productsNeedingCost > 0) {
+    out.push({
+      id: "needs-cost",
+      level: "MEDIUM",
+      title: `${input.productsNeedingCost} product${input.productsNeedingCost === 1 ? " needs" : "s need"} a cost entered`,
+      detail: "Until cost and packaging are filled in, profit for these products is not shown.",
+      where: "Products"
+    });
+  }
+
+  const losing = input.products.filter((p) => p.profitBeforeAds !== null && p.profitBeforeAds < 0 && p.unitsSold > 0).sort((a, b) => (a.profitBeforeAds ?? 0) - (b.profitBeforeAds ?? 0))[0];
+  if (losing && losing.profitBeforeAds !== null) {
+    out.push({
+      id: "losing-product",
+      level: "MEDIUM",
+      title: `${losing.productName ?? losing.sku} lost ${rupees(losing.profitBeforeAds)} before ads`,
+      detail: "Returns or fees are eating the profit. Check its price and return reasons.",
+      where: "Money"
+    });
+  }
+
+  if (input.profitBeforeAds > 0 && input.adSpend > input.profitBeforeAds * 0.6) {
+    out.push({
+      id: "ads-heavy",
+      level: "LOW",
+      title: `Ads used ${Math.round((input.adSpend / input.profitBeforeAds) * 100)}% of your profit`,
+      detail: `Ad spend ${rupees(input.adSpend)} against profit before ads ${rupees(input.profitBeforeAds)}. Keep ads within your limits.`,
+      where: "Money"
+    });
+  }
+
+  const order = { HIGH: 0, MEDIUM: 1, LOW: 2 } as const;
+  return out.sort((a, b) => order[a.level] - order[b.level]).slice(0, 5);
+}
+
+export async function getMoneyActions(sellerId: string): Promise<MoneyAction[]> {
+  const [summary, cancel, returns] = await Promise.all([getMoneySummary({ sellerId, brand: "BOTH" }), getCancelRate(sellerId, 30), getReturnsByReason(sellerId, 90)]);
+  return buildMoneyActions({
+    cancel,
+    returns,
+    products: summary.products,
+    productsNeedingCost: summary.totals.productsNeedingCost,
+    profitBeforeAds: summary.totals.profitBeforeAds ?? 0,
+    adSpend: summary.totals.adSpend ?? 0
+  });
+}

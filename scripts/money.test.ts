@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -84,4 +84,9 @@ const rr = summariseReturns([
 t("returns total and top reason", rr.totalUnits === 4 && rr.reasons[0].label === "Defective or does not work" && rr.reasons[0].units === 2 && near(rr.reasons[0].percent, 50));
 t("returns grouped per product, worst first", rr.products[0].sku === "A" && rr.products[0].units === 3 && rr.products[0].topReason === "Defective or does not work" && rr.products[1].units === 1);
 t("unknown reason code is made readable", returnReasonLabel("CR-SOME_NEW_THING") === "Some new thing" && returnReasonLabel(null) === "No reason given");
+const okCancel = computeCancelRate(["Shipped", "Shipped"]);
+const acts = buildMoneyActions({ cancel: cr, returns: rr, products: [{ sku: "A", productName: "Tube A", unitsSold: 3, profitBeforeAds: -50 }], productsNeedingCost: 2, profitBeforeAds: 100, adSpend: 80 });
+t("actions: cancel and returns come first, as HIGH", acts[0].level === "HIGH" && acts.slice(0, 2).map((a) => a.id).sort().join() === "cancel-rate,returns-hotspot", acts.map((a) => a.id).join());
+t("actions: cost, losing product and heavy ads are included", ["needs-cost", "losing-product", "ads-heavy"].every((id) => acts.some((a) => a.id === id)));
+t("actions: nothing to do when all is fine", buildMoneyActions({ cancel: okCancel, returns: summariseReturns([]), products: [], productsNeedingCost: 0, profitBeforeAds: 100, adSpend: 10 }).length === 0);
 process.exit(failed ? 1 : 0);

@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../utils/logger";
-import { getCancelRate, getMoneySummary, getReturnsByReason } from "./money.service";
+import { getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
 import { MoneyBrandFilter } from "./money.types";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must use YYYY-MM-DD format");
@@ -47,5 +47,15 @@ export async function getReturnsByReasonController(req: Request, res: Response):
   } catch (error) {
     logger.warn("Returns by reason failed.", { message: error instanceof Error ? error.message : "Unknown error" });
     res.status(500).json({ ok: false, message: "Could not load returns." });
+  }
+}
+
+export async function getMoneyActionsController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  try {
+    res.json({ ok: true, sellerId, actions: await getMoneyActions(sellerId) });
+  } catch (error) {
+    logger.warn("Money actions failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    res.status(500).json({ ok: false, message: "Could not build the to-do list." });
   }
 }
