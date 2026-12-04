@@ -1,6 +1,6 @@
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
-import { syncAmazonSpListingAttributes, syncAmazonSpListings } from "../amazon-sp/amazon-sp.service";
+import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
 import { getFirstAmazonAdsProfile } from "../amazon-ads/amazon-ads-profile.service";
 import { getAmazonAdsAccessToken } from "../amazon-ads/amazon-ads-token.service";
 import { AmazonAdsConnection } from "../amazon-ads/amazon-ads.types";
@@ -503,6 +503,23 @@ async function runScheduledHealthChecks(sellerId: string): Promise<string> {
   return `Health checks done: ${done.join(", ") || "none"}.`;
 }
 
+// Settlement reports: Amazon creates them on its own schedule (about every 2 weeks). This only LISTS
+// and DOWNLOADS reports Amazon already made - read only, nothing is sent to Amazon. Runs at most every 12 hours.
+const SETTLEMENT_MIN_GAP_MS = 12 * 60 * 60 * 1000;
+let lastSettlementRunAt = 0;
+
+async function runScheduledSettlementSync(sellerId: string): Promise<string> {
+  if (Date.now() - lastSettlementRunAt < SETTLEMENT_MIN_GAP_MS) return "Settlements: checked recently, skipped.";
+  lastSettlementRunAt = Date.now();
+  try {
+    const result = await syncAmazonSpSettlementsReport({ sellerId, days: 90, limit: 10 });
+    return `Settlements: ${result.reportsProcessed ?? 0} report(s), ${result.syncedLines ?? 0} line(s) saved.`;
+  } catch (error) {
+    logger.warn("Scheduled settlement sync failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    return "Settlements: sync failed (see logs).";
+  }
+}
+
 async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Promise<void> {
   if (isRunning) {
     logger.info("Background Amazon sync already running, skipping this tick.");
@@ -518,8 +535,9 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const daypartingSummary = await runScheduledDaypartingCheck(sellerId);
     const freshnessSummary = await runScheduledFreshnessCheck(sellerId);
     const healthSummary = await runScheduledHealthChecks(sellerId);
+    const settlementSummary = await runScheduledSettlementSync(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
