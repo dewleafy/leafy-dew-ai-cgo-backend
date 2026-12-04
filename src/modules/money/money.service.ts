@@ -693,6 +693,37 @@ export const AD_LIMIT_SELLING = 30;
 export const AD_LIMIT_OTHER = 60;
 export const SELLING_ORDERS_IN_14_DAYS = 5;
 
+// Your own numbers, saved in the app. Defaults are the rules you gave on 3 Dec 2026.
+export type AdRules = { adLimitSelling: number; adLimitOther: number; sellingOrders: number };
+export const DEFAULT_AD_RULES: AdRules = { adLimitSelling: AD_LIMIT_SELLING, adLimitOther: AD_LIMIT_OTHER, sellingOrders: SELLING_ORDERS_IN_14_DAYS };
+
+export function validateAdRules(input: Partial<Record<keyof AdRules, unknown>>): { ok: true; rules: AdRules } | { ok: false; message: string } {
+  const toNum = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+  const adLimitSelling = toNum(input.adLimitSelling);
+  const adLimitOther = toNum(input.adLimitOther);
+  const sellingOrders = toNum(input.sellingOrders);
+  if (![adLimitSelling, adLimitOther, sellingOrders].every((n) => Number.isFinite(n))) return { ok: false, message: "All three numbers are required." };
+  if (adLimitSelling < 1 || adLimitSelling > 1000 || adLimitOther < 1 || adLimitOther > 1000) return { ok: false, message: "Ad limits must be between Rs 1 and Rs 1,000 per order." };
+  if (adLimitSelling > adLimitOther) return { ok: false, message: "The limit for selling products cannot be higher than the limit for the others." };
+  if (!Number.isInteger(sellingOrders) || sellingOrders < 1 || sellingOrders > 100) return { ok: false, message: "Orders needed to count as selling must be a whole number from 1 to 100." };
+  return { ok: true, rules: { adLimitSelling, adLimitOther, sellingOrders } };
+}
+
+export async function getAdRules(sellerId: string): Promise<AdRules> {
+  const { data, error } = await supabase.from("founder_rules").select("rule_key, rule_value").eq("seller_id", sellerId);
+  if (error) return DEFAULT_AD_RULES; // never block the screens because settings could not be read
+  const map = new Map((data ?? []).map((r: { rule_key: string; rule_value: number | string }) => [r.rule_key, Number(r.rule_value)]));
+  const pick = (k: keyof AdRules) => (Number.isFinite(map.get(k)) ? (map.get(k) as number) : DEFAULT_AD_RULES[k]);
+  return { adLimitSelling: pick("adLimitSelling"), adLimitOther: pick("adLimitOther"), sellingOrders: pick("sellingOrders") };
+}
+
+export async function saveAdRules(sellerId: string, rules: AdRules): Promise<AdRules> {
+  const rows = (Object.keys(rules) as Array<keyof AdRules>).map((k) => ({ seller_id: sellerId, rule_key: k, rule_value: rules[k], updated_at: new Date().toISOString() }));
+  const { error } = await supabase.from("founder_rules").upsert(rows, { onConflict: "seller_id,rule_key" });
+  if (error) throw new Error("Could not save your rules.");
+  return rules;
+}
+
 export type AdLimitRow = {
   sku: string;
   name: string;
@@ -708,15 +739,16 @@ export type AdLimitRow = {
 
 export function evaluateAdLimits(
   products: Array<{ sku: string; name: string; spend: number; orders: number }>,
-  ordersBySku: Map<string, number>
+  ordersBySku: Map<string, number>,
+  rules: AdRules = DEFAULT_AD_RULES
 ): AdLimitRow[] {
   const order = { OVER: 0, WATCH: 1, OK: 2 } as const;
   return products
     .filter((p) => p.spend > 0)
     .map((p): AdLimitRow => {
       const totalOrders = ordersBySku.get(p.sku) ?? 0;
-      const selling = totalOrders >= SELLING_ORDERS_IN_14_DAYS;
-      const limitPerOrder = selling ? AD_LIMIT_SELLING : AD_LIMIT_OTHER;
+      const selling = totalOrders >= rules.sellingOrders;
+      const limitPerOrder = selling ? rules.adLimitSelling : rules.adLimitOther;
       const spendPerOrder = totalOrders > 0 ? Math.round((p.spend / totalOrders) * 100) / 100 : null;
       let status: AdLimitRow["status"];
       if (spendPerOrder === null) status = p.spend > limitPerOrder ? "OVER" : "WATCH";
@@ -731,8 +763,9 @@ export function evaluateAdLimits(
     .sort((a, b) => order[a.status] - order[b.status] || b.spend - a.spend);
 }
 
-export async function getAdLimits(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<{ days: number; rows: AdLimitRow[] }> {
+export async function getAdLimits(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<{ days: number; rules: AdRules; rows: AdLimitRow[] }> {
   const days = 14;
+  const rules = await getAdRules(sellerId);
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const ads = await getAdsSummary(sellerId, days, brand);
   const { data: orders, error } = await supabase.from("amazon_sp_orders").select("amazon_order_id, order_status").eq("seller_id", sellerId).gte("purchase_date", since);
@@ -750,7 +783,7 @@ export async function getAdLimits(sellerId: string, brand: MoneyBrandFilter = "B
     }
   }
   const ordersBySku = new Map([...perSku].map(([sku, set]) => [sku, set.size]));
-  return { days, rows: evaluateAdLimits(ads.products, ordersBySku) };
+  return { days, rules, rows: evaluateAdLimits(ads.products, ordersBySku, rules) };
 }
 
 // Turns "over limit with no orders" ad products into approval items. Nothing is changed on Amazon:

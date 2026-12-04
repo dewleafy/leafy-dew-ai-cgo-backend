@@ -1,4 +1,4 @@
-import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows, buildMorningSnapshot, brandMatches } from "../src/modules/money/money.service";
+import { buildMoneySummaryFromLines, brandOf, computeCancelRate, summariseReturns, returnReasonLabel, buildMoneyActions, summariseAds, evaluateAdLimits, proposalCandidates, buildWeeklyRows, buildMorningSnapshot, brandMatches, validateAdRules } from "../src/modules/money/money.service";
 
 let failed = 0;
 const t = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
@@ -127,4 +127,10 @@ const mm = new Map([["2026-12-03", { orders: 2, sales: 900.4, adSpend: 194, adOr
 const ms = buildMorningSnapshot(mm, "2026-12-03", ["2026-12-03", "2026-12-02", "2026-12-01"]);
 t("morning: yesterday and 7-day totals", ms.yesterday.orders === 2 && ms.yesterday.sales === 900 && ms.last7.orders === 5 && ms.last7.adSpend === 351 && buildMorningSnapshot(new Map(), "x", ["x"]).yesterday.orders === 0);
 t("brand matching: Ziro by sku or name, otherwise Leafy Dew", brandMatches("ZIRO_KART", "Ziro kart_LD25TTP002_New", null) && !brandMatches("LEAFY_DEW", "Ziro kart_LD25TTP002_New", null) && brandMatches("LEAFY_DEW", "ABC-123", "Leafy Dew Buddha") && brandMatches("ZIRO_KART", "ABC-123", "Ziro Kart Pot") && brandMatches("BOTH", null, null));
+const okRules = validateAdRules({ adLimitSelling: 25, adLimitOther: 50, sellingOrders: 4 });
+t("rules: valid numbers accepted", okRules.ok && okRules.rules.adLimitOther === 50);
+t("rules: selling limit above the other limit is refused", !validateAdRules({ adLimitSelling: 70, adLimitOther: 60, sellingOrders: 5 }).ok);
+t("rules: nonsense is refused", !validateAdRules({ adLimitSelling: "abc", adLimitOther: 60, sellingOrders: 5 }).ok && !validateAdRules({ adLimitSelling: 30, adLimitOther: 5000, sellingOrders: 5 }).ok && !validateAdRules({ adLimitSelling: 30, adLimitOther: 60, sellingOrders: 2.5 }).ok);
+const custom = evaluateAdLimits([{ sku: "S", name: "Seller", spend: 200, orders: 4 }], new Map([["S", 4]]), { adLimitSelling: 40, adLimitOther: 90, sellingOrders: 4 });
+t("rules: custom limits are used (4 orders counts as selling, 200/4 = 50 vs limit 40)", custom[0].selling === true && custom[0].limitPerOrder === 40 && custom[0].status === "OVER", JSON.stringify(custom[0]));
 process.exit(failed ? 1 : 0);
