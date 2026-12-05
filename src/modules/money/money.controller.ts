@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../utils/logger";
 import { getSalesRecovery } from "./recovery";
+import { getActiveRecovery, runSalesRecoveryCycle } from "./recovery-engine";
 import { getContentQueue, getAdRules, saveAdRules, validateAdRules, getMorningSnapshot, createAdLimitProposals, getWeeklyComparison, getAdLimits, getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
 import { MoneyBrandFilter } from "./money.types";
 
@@ -144,4 +145,14 @@ export async function getContentQueueController(req: Request, res: Response): Pr
 export async function getRecoveryController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   res.json({ ok: true, sellerId, ...(await getSalesRecovery(sellerId, brandFrom(req))) });
+}
+
+export async function getActiveRecoveryController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  res.json({ ok: true, sellerId, ...(await getActiveRecovery(sellerId)) });
+}
+
+export async function runRecoveryController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  res.json({ ok: true, sellerId, summary: await runSalesRecoveryCycle(sellerId, true) });
 }

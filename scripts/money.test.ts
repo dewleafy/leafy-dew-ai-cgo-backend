@@ -157,7 +157,19 @@ import("../src/modules/money/recovery").then((r) => {
   t("recovery: when nothing measurable is wrong, it says so", calm.steps[0].action.startsWith("Nothing obviously wrong"));
   const order = r.buildRecoveryPlans([{ ...base, sku: "A", name: "Never sold thin stock", quantity: 2 }, { ...base, sku: "B", name: "Got clicks", adImpr7: 2000, adClicks7: 30 }, { ...base, sku: "C", name: "Stopped", ordersEver: 6, orders15to60: 6 }]).map((p) => p.sku).join("");
   t("recovery: products with buyer interest are listed before never-sold thin stock", order === "CBA", order);
-  console.log(failed ? "FAILED" : "ALL PASSED");
-  process.exit(failed ? 1 : 0);
+  import("../src/modules/money/recovery-engine").then((e) => {
+    const rules = { adLimitSelling: 30, adLimitOther: 60, sellingOrders: 5 };
+    const base = { adImprPerDay: 10, adClicksPerDay: 0.5, adCostPerDay: 2 };
+    const none = { days: 2, orders: 0, adImpr: 20, adClicks: 0, adCost: 5 };
+    t("engine: checkpoints are day 2, 4 and 7", e.checkpointFor(1) === 0 && e.checkpointFor(2) === 2 && e.checkpointFor(5) === 4 && e.checkpointFor(9) === 7);
+    t("engine: an order means success", e.decideCheck(2, base, { ...none, orders: 1 }, 0, 3, rules).decision === "SUCCESS");
+    t("engine: spend past the stop rule with no order stops spending", e.decideCheck(2, base, { ...none, adCost: 70 }, 0, 3, rules).decision === "STOP_SPEND");
+    t("engine: no movement on day 2 moves to the next step", e.decideCheck(2, base, none, 0, 3, rules).decision === "NEXT_STEP");
+    t("engine: rising views keep the plan going", e.decideCheck(2, base, { ...none, adImpr: 120 }, 0, 3, rules).decision === "KEEP");
+    t("engine: no movement and no steps left keeps waiting for day 7", e.decideCheck(4, base, { ...none, days: 4 }, 2, 3, rules).decision === "KEEP");
+    t("engine: day 7 with no order fails the plan", e.decideCheck(7, base, { ...none, days: 7 }, 1, 3, rules).decision === "FAIL");
+    console.log(failed ? "FAILED" : "ALL PASSED");
+    process.exit(failed ? 1 : 0);
+  });
 });
 
