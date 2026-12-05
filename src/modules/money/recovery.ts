@@ -167,8 +167,7 @@ export function buildRecoveryPlans(inputs: RecoveryInput[], rules: AdRules = DEF
 
 const DAY = 24 * 60 * 60 * 1000;
 
-export async function getSalesRecovery(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<{ plans: RecoveryPlan[]; checked: number }> {
-  const rules = await getAdRules(sellerId);
+export async function loadRecoveryInputs(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<RecoveryInput[]> {
   const now = Date.now();
   const since90 = new Date(now - 90 * DAY).toISOString();
   const since60 = new Date(now - 60 * DAY).toISOString();
@@ -234,5 +233,11 @@ export async function getSalesRecovery(sellerId: string, brand: MoneyBrandFilter
       adImpr7: ad?.impr ?? 0, adClicks7: ad?.clicks ?? 0, adCost7: ad?.cost ?? 0, adOrders7: ad?.orders ?? 0
     });
   }
+  return inputs;
+}
+
+export async function getSalesRecovery(sellerId: string, brand: MoneyBrandFilter = "BOTH"): Promise<{ plans: RecoveryPlan[]; checked: number }> {
+  const rules = await getAdRules(sellerId);
+  const inputs = await loadRecoveryInputs(sellerId, brand);
   return { plans: buildRecoveryPlans(inputs, rules), checked: inputs.length };
 }

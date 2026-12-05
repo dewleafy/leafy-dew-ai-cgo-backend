@@ -16,6 +16,7 @@ import {
   requestSponsoredProductsAdvertisedProductReport,
   requestSponsoredProductsSearchTermReport
 } from "../amazon-ads/amazon-ads-report.service";
+import { runSalesRecoveryCycle } from "../money/recovery-engine";
 import { runDailyOrchestrator } from "../daily-orchestrator/daily-orchestrator.service";
 import { generateAlerts } from "../alert-center/alert-center.service";
 import { runDaypartingCheck } from "../amazon-ads/amazon-ads-dayparting.service";
@@ -558,6 +559,16 @@ async function runScheduledReturnsSync(sellerId: string): Promise<string> {
   }
 }
 
+async function runScheduledSalesRecovery(sellerId: string): Promise<string> {
+  try {
+    return await runSalesRecoveryCycle(sellerId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    logger.warn("Scheduled sales recovery failed.", { message });
+    return `Sales recovery skipped this tick (${message}).`;
+  }
+}
+
 async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Promise<void> {
   if (isRunning) {
     logger.info("Background Amazon sync already running, skipping this tick.");
@@ -576,8 +587,9 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const settlementSummary = await runScheduledSettlementSync(sellerId);
     const returnsSummary = await runScheduledReturnsSync(sellerId);
     const ordersSummary = await runScheduledOrdersSync(sellerId);
+    const recoverySummary = await runScheduledSalesRecovery(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
