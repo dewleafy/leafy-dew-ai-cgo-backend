@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../utils/logger";
+import { getSalesRecovery } from "./recovery";
 import { getContentQueue, getAdRules, saveAdRules, validateAdRules, getMorningSnapshot, createAdLimitProposals, getWeeklyComparison, getAdLimits, getAdsSummary, getCancelRate, getMoneyActions, getMoneySummary, getReturnsByReason } from "./money.service";
 import { MoneyBrandFilter } from "./money.types";
 
@@ -138,4 +139,9 @@ export async function saveRulesController(req: Request, res: Response): Promise<
 export async function getContentQueueController(req: Request, res: Response): Promise<void> {
   const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
   res.json({ ok: true, sellerId, ...(await getContentQueue(sellerId, brandFrom(req))) });
+}
+
+export async function getRecoveryController(req: Request, res: Response): Promise<void> {
+  const sellerId = typeof req.query.sellerId === "string" && req.query.sellerId.trim() ? req.query.sellerId.trim() : "default";
+  res.json({ ok: true, sellerId, ...(await getSalesRecovery(sellerId, brandFrom(req))) });
 }
