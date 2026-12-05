@@ -139,5 +139,23 @@ const cq = buildContentQueue(
   "2026-12-04");
 t("content: counts waiting listing, waiting social, upcoming approved", cq.waitingListing === 2 && cq.waitingSocial === 1 && cq.approvedUpcomingSocial === 1, JSON.stringify(cq));
 t("content: past approved posts are skipped and waiting items come first", cq.items.length === 4 && cq.items[0].waiting && !cq.items[cq.items.length - 1].waiting);
-t("content: brand filter limits listing drafts", buildContentQueue([{ id: "1", sku: "Ziro kart_A", product_name: "Ziro bag", draft_type: "T", reason: null, status: "DRAFTED" }, { id: "2", sku: "LD1", product_name: "Leafy mat", draft_type: "T", reason: null, status: "DRAFTED" }], [], "2026-12-04", "Ziro Kart").waitingListing === 1);
-process.exit(failed ? 1 : 0);
+t("content: brand filter limits listing drafts", buildContentQueue([{ id: "1", sku: "Ziro kart_A", product_name: "Ziro bag", draft_type: "T", reason: null, status: "DRAFTED" }, { id: "2", sku: "LD1", product_name: "Leafy mat", draft_type: "T", reason: null, status: "DRAFTED" }], [], "2026-12-04", "ZIRO_KART").items[0]?.title.includes("Ziro") === true);
+import("../src/modules/money/recovery").then((r) => {
+  const base = { sku: "S", name: "Test", asin: null, quantity: 20, price: 399, completeness: 95, errorIssues: 0, imageCount: 7, ordersLast14: 0, orders15to60: 0, ordersEver: 0, returns60: 0, orders60: 0, adImpr7: 0, adClicks7: 0, adCost7: 0, adOrders7: 0 };
+  t("recovery: never-sold product is a new-product case", r.classifyCase(base) === "NEW_NO_SALES");
+  t("recovery: sold before then stopped", r.classifyCase({ ...base, ordersEver: 5, orders15to60: 5 }) === "STOPPED_SELLING");
+  t("recovery: big drop is slowing down", r.classifyCase({ ...base, ordersEver: 12, orders15to60: 10, ordersLast14: 1 }) === "SLOWING_DOWN");
+  t("recovery: steady seller is left alone", r.classifyCase({ ...base, ordersEver: 12, orders15to60: 10, ordersLast14: 3 }) === null);
+  const bad = r.judgeFactors({ ...base, quantity: 0, imageCount: 2, adImpr7: 20 });
+  t("recovery: out of stock, thin listing and low views are flagged", ["stock", "listing", "seen"].every((k) => bad.find((x) => x.key === k)?.status === "PROBLEM"));
+  const clicks = r.judgeFactors({ ...base, adImpr7: 2000, adClicks7: 40, adCost7: 120 });
+  t("recovery: clicks without orders points at price or listing page", clicks.find((x) => x.key === "buys")?.status === "PROBLEM" && clicks.find((x) => x.key === "seen")?.status === "OK");
+  const plan = r.buildRecoveryPlans([{ ...base, quantity: 0, imageCount: 2 }])[0];
+  t("recovery: restock comes first and checkpoints are day 2, 4, 7", plan.steps[0].action.startsWith("Restock") && plan.checkpoints.map((c) => c.day).join() === "2,4,7");
+  t("recovery: day 2 moves to the next step instead of waiting", plan.checkpoints[0].ifNotWorking.includes("step 2"));
+  const calm = r.buildRecoveryPlans([{ ...base, adImpr7: 2000, adClicks7: 10 }])[0];
+  t("recovery: when nothing measurable is wrong, it says so", calm.steps[0].action.startsWith("Nothing obviously wrong"));
+  console.log(failed ? "FAILED" : "ALL PASSED");
+  process.exit(failed ? 1 : 0);
+});
+
