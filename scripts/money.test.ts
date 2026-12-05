@@ -155,6 +155,8 @@ import("../src/modules/money/recovery").then((r) => {
   t("recovery: day 2 moves to the next step instead of waiting", plan.checkpoints[0].ifNotWorking.includes("step 2"));
   const calm = r.buildRecoveryPlans([{ ...base, adImpr7: 2000, adClicks7: 10 }])[0];
   t("recovery: when nothing measurable is wrong, it says so", calm.steps[0].action.startsWith("Nothing obviously wrong"));
+  const order = r.buildRecoveryPlans([{ ...base, sku: "A", name: "Never sold thin stock", quantity: 2 }, { ...base, sku: "B", name: "Got clicks", adImpr7: 2000, adClicks7: 30 }, { ...base, sku: "C", name: "Stopped", ordersEver: 6, orders15to60: 6 }]).map((p) => p.sku).join("");
+  t("recovery: products with buyer interest are listed before never-sold thin stock", order === "CBA", order);
   console.log(failed ? "FAILED" : "ALL PASSED");
   process.exit(failed ? 1 : 0);
 });

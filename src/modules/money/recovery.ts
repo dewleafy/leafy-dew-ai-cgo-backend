@@ -155,8 +155,10 @@ export function buildRecoveryPlans(inputs: RecoveryInput[], rules: AdRules = DEF
     if (!c) continue;
     const factors = judgeFactors(i);
     const { steps, checkpoints } = buildStrategy(i, factors, rules);
-    const problems = factors.filter((x) => x.status === "PROBLEM").length;
-    const score = (c === "STOPPED_SELLING" ? 30 : c === "SLOWING_DOWN" ? 20 : 10) + problems * 5 + Math.min(i.orders15to60, 20);
+    const problems = factors.filter((x) => x.status === "PROBLEM" && x.key !== "stock").length;
+    // Products with real buyer interest (past orders, ad clicks) come first; never-sold, thinly stocked items go last.
+    const interest = Math.min(i.orders15to60 * 3, 30) + Math.min(i.adClicks7, 30);
+    const score = (c === "STOPPED_SELLING" ? 30 : c === "SLOWING_DOWN" ? 20 : 0) + problems * 3 + interest;
     plans.push({ sku: i.sku, name: i.name, case: c, headline: CASE_HEADLINE[c], factors, steps, checkpoints, score });
   }
   plans.sort((a, b) => b.score - a.score);
