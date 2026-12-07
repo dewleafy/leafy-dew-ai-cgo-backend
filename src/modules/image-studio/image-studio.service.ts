@@ -16,7 +16,7 @@ export async function spentTodayUsd(sellerId: string): Promise<number> {
   return ((data ?? []) as Array<{ estimated_cost: number | string }>).reduce((s, r) => s + Number(r.estimated_cost ?? 0), 0);
 }
 
-async function fetchImage(url: string): Promise<Buffer | null> {
+export async function fetchImage(url: string): Promise<Buffer | null> {
   if (!/^https:\/\/(m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|images-eu\.ssl-images-amazon\.com)\//.test(url)) return null;
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
