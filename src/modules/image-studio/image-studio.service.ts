@@ -8,7 +8,7 @@ import { buildImageAuditPrompt, parseImageAudit, type ImageSetJudgement } from "
 export const IMAGE_STUDIO_DAILY_LIMIT_USD = 1.2;
 const MAX_IMAGES = 9;
 
-async function spentTodayUsd(sellerId: string): Promise<number> {
+export async function spentTodayUsd(sellerId: string): Promise<number> {
   const startOfDay = new Date(Date.now() + 5.5 * 3600 * 1000);
   startOfDay.setUTCHours(0, 0, 0, 0);
   const sinceIso = new Date(startOfDay.getTime() - 5.5 * 3600 * 1000).toISOString();
