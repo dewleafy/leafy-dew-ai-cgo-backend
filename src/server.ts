@@ -33,6 +33,7 @@ import { listingOptimizerRouter } from "./modules/listing-optimizer/listing-opti
 import { listingExecutionRoutes } from "./modules/listing-execution/listing-execution.routes";
 import { listingSchemaRouter } from "./modules/listing-schema/listing-schema.routes";
 import { passportDraftExecutionRoutes } from "./modules/passport-draft-execution/passport-draft-execution.routes";
+import { imageStudioRouter } from "./modules/image-studio/image-studio.routes";
 import { backgroundSyncRouter } from "./modules/background-sync/background-sync.routes";
 import { aplusContentRouter } from "./modules/aplus-content/aplus-content.routes";
 import { startBackgroundAmazonSyncScheduler } from "./modules/background-sync/background-sync.service";
@@ -248,6 +249,7 @@ app.use("/api/listing-drafts", listingDraftsRouter);
 app.use("/api/listing-optimizer", listingOptimizerRouter);
 app.use("/api/listing-schema", listingSchemaRouter);
 app.use("/api/background-sync", backgroundSyncRouter);
+app.use("/api/image-studio", imageStudioRouter);
 app.use("/api/aplus-content", aplusContentRouter);
 app.use("/api/listing-execution", listingExecutionRoutes);
 app.use("/api/passport-draft-execution", passportDraftExecutionRoutes);
