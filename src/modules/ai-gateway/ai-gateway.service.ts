@@ -247,7 +247,9 @@ const ALLOWED_FUTURE_MODULES = new Set([
   "COMPETITOR_BENCHMARK_IMAGE_MOCKUP",
   // Added 2026-11-19 for the Social Media caption writer (social-writer module). This seller's
   // ai_gateway_settings.allowed_modules also includes it.
-  "SOCIAL_WRITER"
+  "SOCIAL_WRITER",
+  // Added 2026-12-07 for Image Studio (image audit and sample images). Settings allow-list also has it.
+  "IMAGE_STUDIO"
 ]);
 
 async function sumEstimatedCostSince(sellerId: string, sinceIso: string): Promise<number> {
