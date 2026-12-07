@@ -71,7 +71,7 @@ export async function auditProductImages(sellerId: string, sku: string): Promise
       imageUrls: urls,
       maxOutputTokens: 3500,
       requestId: `image-audit:${sku}:${Date.now()}`,
-      actor: "system",
+      actor: "founder",
       metadata: { sku, imageCount: urls.length }
     });
     if (!result.ok || !result.output) {
