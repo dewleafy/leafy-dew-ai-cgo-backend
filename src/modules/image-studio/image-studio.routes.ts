@@ -75,3 +75,14 @@ imageStudioRouter.get("/products", asyncHandler(async (req: Request, res: Respon
     .sort((a, b) => Number(b.checked) - Number(a.checked) || a.name.localeCompare(b.name));
   res.json({ ok: true, products });
 }));
+
+// One-glance health of a listing, for the Listings page. Read only.
+imageStudioRouter.get("/health", asyncHandler(async (req: Request, res: Response) => {
+  const sellerId = seller(req);
+  const sku = skuOf(req);
+  if (!sku) { res.status(400).json({ ok: false, message: "sku is required." }); return; }
+  const { data: d } = await supabase.from("amazon_listing_details").select("completeness_score, error_issue_count, image_count").eq("seller_id", sellerId).eq("sku", sku).maybeSingle<{ completeness_score: number | null; error_issue_count: number | null; image_count: number | null }>();
+  const { data: l } = await supabase.from("amazon_sp_listings").select("quantity, price, listing_status").eq("seller_id", sellerId).eq("sku", sku).maybeSingle<{ quantity: number | null; price: number | null; listing_status: unknown }>();
+  const { data: r } = await supabase.from("sales_recovery_plans").select("status").eq("seller_id", sellerId).eq("sku", sku).eq("status", "ACTIVE").limit(1);
+  res.json({ ok: true, health: { completeness: d?.completeness_score ?? null, errors: d?.error_issue_count ?? null, pictures: d?.image_count ?? null, stock: l?.quantity ?? null, price: l?.price ?? null, inRecovery: (r ?? []).length > 0 } });
+}));
