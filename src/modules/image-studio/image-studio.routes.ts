@@ -1,3 +1,4 @@
+import { supabase } from "../../db/supabase";
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
 import { auditProductImages, getProductImageAudit } from "./image-studio.service";
@@ -58,4 +59,19 @@ imageStudioRouter.post("/samples/:id/decision", asyncHandler(async (req: Request
   if (decision !== "APPROVED" && decision !== "REJECTED") { res.status(400).json({ ok: false, message: "decision must be APPROVED or REJECTED." }); return; }
   const done = await decideSample(seller(req), String(req.params.id), decision);
   res.status(done ? 200 : 404).json({ ok: done });
+}));
+
+// Every product that has pictures on file, so any one can be checked (not only products in recovery plans).
+imageStudioRouter.get("/products", asyncHandler(async (req: Request, res: Response) => {
+  const sellerId = seller(req);
+  const { data: details } = await supabase.from("amazon_listing_details").select("sku, title, image_urls").eq("seller_id", sellerId).limit(1000);
+  const { data: listings } = await supabase.from("amazon_sp_listings").select("sku, product_name").eq("seller_id", sellerId).limit(1000);
+  const { data: audited } = await supabase.from("image_audit_summaries").select("sku").eq("seller_id", sellerId);
+  const names = new Map(((listings ?? []) as Array<{ sku: string; product_name: string | null }>).map((l) => [l.sku, l.product_name]));
+  const done = new Set(((audited ?? []) as Array<{ sku: string }>).map((a) => a.sku));
+  const products = ((details ?? []) as Array<{ sku: string; title: string | null; image_urls: unknown }>)
+    .filter((d) => Array.isArray(d.image_urls) && d.image_urls.length > 0)
+    .map((d) => ({ sku: d.sku, name: names.get(d.sku) ?? d.title ?? d.sku, pictures: (d.image_urls as unknown[]).length, checked: done.has(d.sku) }))
+    .sort((a, b) => Number(b.checked) - Number(a.checked) || a.name.localeCompare(b.name));
+  res.json({ ok: true, products });
 }));
