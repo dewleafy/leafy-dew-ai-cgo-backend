@@ -21,6 +21,7 @@ export type ComplianceInput = {
 // including spaces and the brand name (Seller Central announcement of 10 June 2026).
 const TITLE_MAX = 75;
 const BULLET_MAX = 500;
+const ITEM_HIGHLIGHTS_MAX = 125;
 
 type Rule = { code: string; severity: ComplianceSeverity; message: string; pattern: RegExp; skipIfKnown?: boolean };
 
@@ -51,6 +52,14 @@ export function checkListingCompliance(input: ComplianceInput): ComplianceFindin
   const type = input.draftType.toUpperCase();
   if (type === "TITLE" && text.length > TITLE_MAX) {
     findings.push({ code: "TITLE_TOO_LONG", severity: "BLOCKER", message: `Title is ${text.length} characters; Amazon allows up to ${TITLE_MAX} since 27 July 2026. Move extra details into Item Highlights.` });
+  }
+  if (type === "ITEM_HIGHLIGHTS") {
+    if (text.length > ITEM_HIGHLIGHTS_MAX) {
+      findings.push({ code: "ITEM_HIGHLIGHTS_TOO_LONG", severity: "BLOCKER", message: `Item Highlights are ${text.length} characters; Amazon allows up to ${ITEM_HIGHLIGHTS_MAX}.` });
+    }
+    if (/[.!?]\s+\S/.test(text)) {
+      findings.push({ code: "ITEM_HIGHLIGHTS_SENTENCES", severity: "WARNING", message: "Item Highlights should be short comma-separated phrases, not full sentences." });
+    }
   }
   if (type === "BULLETS") {
     const bullets = text.split(/\r?\n+/).map((b) => b.trim()).filter(Boolean);
