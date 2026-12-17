@@ -71,3 +71,13 @@ export function itemHighlightsSendBlocker(highlights: string, liveItemName: stri
   }
   return null;
 }
+
+// Shortens text to at most `max` characters without cutting a word in half.
+export function cutAtWordBoundary(text: string, max: number): string {
+  if (text.length <= max) return text.trim();
+  const slice = text.slice(0, max + 1);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace >= Math.floor(max / 2) ? slice.slice(0, lastSpace) : text.slice(0, max);
+  return cut.replace(/[\s|,&-]+$/, "").trim();
+}
+

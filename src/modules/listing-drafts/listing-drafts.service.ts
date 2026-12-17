@@ -6,7 +6,7 @@ import { safeRecordActivityLog } from "../activity-logs/activity-logs.service";
 import { generateAiResponse } from "../ai-gateway/ai-gateway.service";
 import { AmazonSpListingRow } from "../amazon-sp/amazon-sp.types";
 import { recordLearningEventSafe } from "../learning-loop/learning-loop.service";
-import { fitItemHighlights, titleAllowsItemHighlights } from "./item-highlights";
+import { cutAtWordBoundary, fitItemHighlights, titleAllowsItemHighlights } from "./item-highlights";
 import { ProductPassportRow } from "../product-passports/product-passports.types";
 import { getProductImageLookup, lookupProductImage } from "../product-passports/product-passports.service";
 import {
@@ -148,7 +148,7 @@ function proposedTitle(product: ProductContext): string | null {
 
   const features = arrayText(product.passport?.key_features).slice(0, 2);
   const category = cleanText(product.passport?.category) ?? cleanText(product.passport?.product_type) ?? cleanText(product.listing?.product_type);
-  return [name, features.join(" "), category].filter(Boolean).join(" | ").slice(0, 75).trim();
+  return cutAtWordBoundary([name, features.join(" "), category].filter(Boolean).join(" | "), 75);
 }
 
 function buildProductFactsBlock(product: ProductContext): string {
@@ -231,7 +231,9 @@ const AI_DRAFT_INSTRUCTIONS: Record<AiDraftType, string> = {
 };
 
 const AI_DRAFT_MAX_OUTPUT_TOKENS: Record<AiDraftType, number> = {
-  TITLE: 150,
+  // The AI model spends part of this budget thinking before it writes; 150 left TITLE answers empty
+  // (seen on 17 Dec 2026), so titles and highlights get a roomier cap. They are still short answers.
+  TITLE: 800,
   BULLETS: 300,
   DESCRIPTION: 500,
   BRAND_POSITIONING: 220,
@@ -240,7 +242,7 @@ const AI_DRAFT_MAX_OUTPUT_TOKENS: Record<AiDraftType, number> = {
   COMPLIANCE_NOTES: 150,
   USE_CASE: 120,
   TARGET_CUSTOMER: 150,
-  ITEM_HIGHLIGHTS: 80
+  ITEM_HIGHLIGHTS: 800
 };
 
 async function draftValueWithAi(input: {

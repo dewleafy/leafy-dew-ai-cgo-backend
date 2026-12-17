@@ -1,4 +1,4 @@
-import { fitItemHighlights, itemHighlightsSendBlocker, titleAllowsItemHighlights, ITEM_HIGHLIGHTS_MAX } from "../src/modules/listing-drafts/item-highlights";
+import { cutAtWordBoundary, fitItemHighlights, itemHighlightsSendBlocker, titleAllowsItemHighlights, ITEM_HIGHLIGHTS_MAX } from "../src/modules/listing-drafts/item-highlights";
 let failed = 0;
 function t(name: string, ok: boolean) { console.log(`${ok ? "PASS" : "FAIL"} ${name}`); if (!ok) failed++; }
 
@@ -20,5 +20,8 @@ t("send: blocked when live title is 76 characters", (itemHighlightsSendBlocker("
 t("send: blocked when live title unreadable", itemHighlightsSendBlocker("Teak frame", null) !== null);
 t("send: blocked when over 125", itemHighlightsSendBlocker("x".repeat(126), "Short title") !== null);
 t("send: blocked when empty", itemHighlightsSendBlocker("  ", "Short title") !== null);
+t("cut: short text unchanged", cutAtWordBoundary("Teak planter", 75) === "Teak planter");
+const cutText = cutAtWordBoundary("Leafy Dew Wooden Wall Hanging Acrylic Test Tube Planter & Propagation Station | Set of 6", 75);
+t("cut: at most 75 characters and ends on a whole word", cutText.length <= 75 && cutText === "Leafy Dew Wooden Wall Hanging Acrylic Test Tube Planter & Propagation");
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
