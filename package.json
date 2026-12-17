@@ -11,6 +11,7 @@
     "test:ppc-maturity": "tsx scripts/ppc-maturity.test.ts",
     "test:listing-compliance": "tsx scripts/listing-compliance.test.ts",
     "test:listing-title-score": "tsx scripts/listing-title-score.test.ts",
+    "test:item-highlights": "tsx scripts/item-highlights.test.ts",
     "test:strategy": "tsx scripts/strategy.test.ts",
     "test:strategic-layer": "tsx scripts/strategic-layer.test.ts",
     "test:playbooks": "tsx scripts/playbooks.test.ts",

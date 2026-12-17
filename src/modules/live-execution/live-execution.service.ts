@@ -76,6 +76,7 @@ function buildPlan(action: SafeActionLedgerRow): LiveExecutionPlan {
     action.actionType === "LISTING_TITLE_DRAFT_REVIEW" ||
     action.actionType === "LISTING_BULLETS_DRAFT_REVIEW" ||
     action.actionType === "LISTING_BACKEND_KEYWORDS_DRAFT_REVIEW" ||
+    action.actionType === "LISTING_ITEM_HIGHLIGHTS_DRAFT_REVIEW" ||
     action.actionType === "LISTING_DESCRIPTION_DRAFT_REVIEW"
   ) {
     return buildListingPlan(action);

@@ -6,6 +6,7 @@ import { safeRecordActivityLog } from "../activity-logs/activity-logs.service";
 import { generateAiResponse } from "../ai-gateway/ai-gateway.service";
 import { AmazonSpListingRow } from "../amazon-sp/amazon-sp.types";
 import { recordLearningEventSafe } from "../learning-loop/learning-loop.service";
+import { fitItemHighlights, titleAllowsItemHighlights } from "./item-highlights";
 import { ProductPassportRow } from "../product-passports/product-passports.types";
 import { getProductImageLookup, lookupProductImage } from "../product-passports/product-passports.service";
 import {
@@ -32,6 +33,7 @@ type AiDraftType = Extract<
   | "COMPLIANCE_NOTES"
   | "USE_CASE"
   | "TARGET_CUSTOMER"
+  | "ITEM_HIGHLIGHTS"
 >;
 
 // PACKAGE_CONTENTS and COMPLIANCE_NOTES are extraction-only: the AI is instructed to reply with
@@ -61,6 +63,8 @@ type ProductContext = {
   title: string | null;
   passport: ProductPassportRow | null;
   listing: AmazonSpListingRow | null;
+  // Item Highlights (attribute title_differentiation) already on the Amazon listing, if any.
+  existingItemHighlights?: string | null;
 };
 
 type DraftCandidate = {
@@ -219,7 +223,11 @@ const AI_DRAFT_INSTRUCTIONS: Record<AiDraftType, string> = {
   USE_CASE:
     'Write a short, realistic description (1 sentence, or a few short comma-separated phrases) of how this product is typically used or the occasions/purposes it fits, using only the facts given below. Reasonable, common-sense inference from the product\'s name, category, and features is fine (e.g. a decorative wall planter is reasonably for "home decor and gifting" even if no bullet point spells that out) — but do not invent a specific technical capability, certification, or claim the facts do not support. Plain text, no HTML, no emojis, no promotional superlatives ("best", "#1", "guaranteed"). Reply with ONLY the use case text and nothing else.',
   TARGET_CUSTOMER:
-    'Write a short description (1 to 2 sentences) of the kind of shopper likely to buy this specific product, using only the facts given below. Reasonable, common-sense inference from the product\'s name, category, features, and brand is fine (e.g. a premium wooden planter reasonably appeals to "home decor enthusiasts and plant lovers looking for a gifting-quality piece") — but do not invent specific demographic data, certifications, or claims the facts do not support. Plain text, no HTML, no emojis, no promotional superlatives ("best", "#1", "guaranteed"). Reply with ONLY the target customer description and nothing else.'
+    'Write a short description (1 to 2 sentences) of the kind of shopper likely to buy this specific product, using only the facts given below. Reasonable, common-sense inference from the product\'s name, category, features, and brand is fine (e.g. a premium wooden planter reasonably appeals to "home decor enthusiasts and plant lovers looking for a gifting-quality piece") — but do not invent specific demographic data, certifications, or claims the facts do not support. Plain text, no HTML, no emojis, no promotional superlatives ("best", "#1", "guaranteed"). Reply with ONLY the target customer description and nothing else.',
+  // Amazon "Item Highlights" (attribute title_differentiation): shown with a title of 75 characters or
+  // fewer. Short comma-separated phrases, not sentences, up to 125 characters, never repeating the title.
+  ITEM_HIGHLIGHTS:
+    'Write the "Item Highlights" line for an Amazon listing using only the facts given below. It sits next to a short title (given below as "Title"), so do NOT repeat words or phrases already in that title. Use short comma-separated phrases (for example a material, size, colour, pack size, or use), not full sentences. Do not invent specs, certifications, or claims that are not stated. The whole line must be 125 characters or fewer including spaces and commas. No ALL CAPS, no promotional superlatives ("best", "#1", "guaranteed"), no emojis, no HTML. Reply with ONLY the comma-separated phrases and nothing else.'
 };
 
 const AI_DRAFT_MAX_OUTPUT_TOKENS: Record<AiDraftType, number> = {
@@ -231,7 +239,8 @@ const AI_DRAFT_MAX_OUTPUT_TOKENS: Record<AiDraftType, number> = {
   PACKAGE_CONTENTS: 150,
   COMPLIANCE_NOTES: 150,
   USE_CASE: 120,
-  TARGET_CUSTOMER: 150
+  TARGET_CUSTOMER: 150,
+  ITEM_HIGHLIGHTS: 80
 };
 
 async function draftValueWithAi(input: {
@@ -239,6 +248,8 @@ async function draftValueWithAi(input: {
   draftType: AiDraftType;
   fallback: string | null;
   aiState: AiDraftState;
+  // Extra line added after the product facts (used for the title that Item Highlights sit next to).
+  extraContext?: string;
 }): Promise<{ value: string | null; aiCall: boolean; aiBlockedReason: string | null }> {
   if (input.aiState.calls >= input.aiState.limit) {
     return { value: input.fallback, aiCall: false, aiBlockedReason: "AI_RUN_CALL_LIMIT_REACHED" };
@@ -249,7 +260,7 @@ async function draftValueWithAi(input: {
     return { value: input.fallback, aiCall: false, aiBlockedReason: "INSUFFICIENT_PRODUCT_DATA" };
   }
 
-  const prompt = `${AI_DRAFT_INSTRUCTIONS[input.draftType]}\n\nProduct facts:\n${facts}`;
+  const prompt = `${AI_DRAFT_INSTRUCTIONS[input.draftType]}\n\nProduct facts:\n${facts}${input.extraContext ? `\n${input.extraContext}` : ""}`;
 
   try {
     const result = await generateAiResponse({
@@ -311,8 +322,17 @@ async function buildCandidates(
   // checked up front by the caller — skipping here means never spending a real AI call on a
   // draft that would just be discarded as a duplicate afterward.
 
+  // The title that Item Highlights will sit next to: the current title when it already fits in 75
+  // characters, otherwise the new title drafted just below (only if that fits too).
+  let titleForHighlights: string | null = titleAllowsItemHighlights(title) ? title : null;
+  let highlightsDependOnTitleDraft = false;
+
   if (!skipTypes.has("TITLE") && (!title || title.length < 40 || title.length > 75)) {
     const ai = await draftValueWithAi({ product, draftType: "TITLE", fallback: proposedTitle(product), aiState });
+    if (!titleForHighlights && ai.aiCall && titleAllowsItemHighlights(ai.value)) {
+      titleForHighlights = ai.value;
+      highlightsDependOnTitleDraft = true;
+    }
     candidates.push({
       draftType: "TITLE",
       currentValue: title,
@@ -336,6 +356,41 @@ async function buildCandidates(
       riskLevel: "MEDIUM",
       metadata: { featureCount: features.length, aiCall: ai.aiCall, aiBlockedReason: ai.aiBlockedReason }
     });
+  }
+
+  // Item Highlights: only when Amazon would accept them (title of 75 characters or fewer), the listing
+  // has none yet, and the AI is available. AI-only: there is no useful non-AI fallback, so nothing is
+  // drafted without it. Draft and approval only for now, it is not written to Amazon yet.
+  const existingHighlights = cleanText(product.existingItemHighlights);
+  if (!skipTypes.has("ITEM_HIGHLIGHTS") && !existingHighlights && titleForHighlights) {
+    const ai = await draftValueWithAi({
+      product,
+      draftType: "ITEM_HIGHLIGHTS",
+      fallback: null,
+      aiState,
+      extraContext: `Title: ${titleForHighlights}`
+    });
+    const fitted = fitItemHighlights(ai.value, titleForHighlights);
+    if (fitted) {
+      candidates.push({
+        draftType: "ITEM_HIGHLIGHTS",
+        currentValue: null,
+        proposedValue: fitted,
+        reason: highlightsDependOnTitleDraft
+          ? "Listing has no Item Highlights. Approve the new 75-character title draft first: Amazon accepts Item Highlights only with a title of 75 characters or fewer."
+          : "Listing has no Item Highlights (125 characters of search-friendly phrases shown with the title).",
+        confidenceLabel: ai.aiCall ? "MEDIUM" : "LOW",
+        riskLevel: "LOW",
+        metadata: {
+          aiCall: ai.aiCall,
+          aiBlockedReason: ai.aiBlockedReason,
+          length: fitted.length,
+          titleUsed: titleForHighlights,
+          dependsOnTitleDraft: highlightsDependOnTitleDraft,
+          amazonAttribute: "title_differentiation"
+        }
+      });
+    }
   }
 
   if (!skipTypes.has("BACKEND_KEYWORDS") && seoKeywords.length < 5) {
@@ -485,8 +540,21 @@ async function buildCandidates(
   return candidates;
 }
 
+// Amazon returns attributes as [{ value, marketplace_id, language_tag }]; accept a plain string too.
+function readHighlightsValue(raw: unknown): string | null {
+  if (typeof raw === "string") return cleanText(raw);
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      const value = (entry as { value?: unknown } | null)?.value;
+      const text = typeof value === "string" ? cleanText(value) : null;
+      if (text) return text;
+    }
+  }
+  return null;
+}
+
 async function loadProductContexts(sellerId: string): Promise<ProductContext[]> {
-  const [listingsResult, passportsResult] = await Promise.all([
+  const [listingsResult, passportsResult, highlightsResult] = await Promise.all([
     supabase
       .from("amazon_sp_listings")
       .select("*")
@@ -499,7 +567,13 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
       .eq("seller_id", sellerId)
       .neq("status", "ARCHIVED")
       .order("updated_at", { ascending: false })
-      .limit(500)
+      .limit(500),
+    // Item Highlights already on Amazon (best-effort: a failure here only means we may draft one that exists).
+    supabase
+      .from("amazon_listing_details")
+      .select("sku, highlights:attributes->title_differentiation")
+      .eq("seller_id", sellerId)
+      .limit(1000)
   ]);
 
   if (listingsResult.error) throw new Error(listingsResult.error.message);
@@ -510,6 +584,12 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
   const passportBySku = new Map(passports.map((row) => [normalizeKey(row.sku), row]).filter((entry): entry is [string, ProductPassportRow] => Boolean(entry[0])));
   const passportByAsin = new Map(passports.map((row) => [normalizeKey(row.asin), row]).filter((entry): entry is [string, ProductPassportRow] => Boolean(entry[0])));
   const contexts = new Map<string, ProductContext>();
+  const highlightsBySku = new Map<string, string>();
+  for (const row of (highlightsResult.error ? [] : highlightsResult.data ?? []) as unknown as Array<{ sku: string | null; highlights: unknown }>) {
+    const key = normalizeKey(row.sku);
+    const text = readHighlightsValue(row.highlights);
+    if (key && text) highlightsBySku.set(key, text);
+  }
 
   for (const listing of listings) {
     const skuKey = normalizeKey(listing.sku);
@@ -523,7 +603,8 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
       productName: cleanText(passport?.product_name) ?? cleanText(listing.product_name),
       title: cleanText(listing.product_name),
       passport,
-      listing
+      listing,
+      existingItemHighlights: skuKey ? highlightsBySku.get(skuKey) ?? null : null
     });
   }
 
@@ -663,6 +744,7 @@ function actionTypeForDraft(draftType: string): ActionLedgerActionType {
   if (draftType === "TITLE") return "LISTING_TITLE_DRAFT_REVIEW";
   if (draftType === "BULLETS") return "LISTING_BULLETS_DRAFT_REVIEW";
   if (draftType === "BACKEND_KEYWORDS") return "LISTING_BACKEND_KEYWORDS_DRAFT_REVIEW";
+  if (draftType === "ITEM_HIGHLIGHTS") return "LISTING_ITEM_HIGHLIGHTS_DRAFT_REVIEW";
   if (draftType === "DESCRIPTION") return "LISTING_DESCRIPTION_DRAFT_REVIEW";
   if (draftType === "BRAND_POSITIONING") return "PASSPORT_BRAND_POSITIONING_DRAFT_REVIEW";
   if (draftType === "CUSTOMER_OBJECTIONS") return "PASSPORT_CUSTOMER_OBJECTIONS_DRAFT_REVIEW";
@@ -801,6 +883,7 @@ export async function generateListingDrafts(sellerIdInput: string, options?: { s
     "TITLE",
     "BULLETS",
     "BACKEND_KEYWORDS",
+    "ITEM_HIGHLIGHTS",
     "DESCRIPTION",
     "BRAND_POSITIONING",
     "CUSTOMER_OBJECTIONS",

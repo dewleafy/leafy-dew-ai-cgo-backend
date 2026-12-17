@@ -2,6 +2,9 @@ export type ListingDraftType =
   | "TITLE"
   | "BULLETS"
   | "BACKEND_KEYWORDS"
+  // Amazon's "Item Highlights" (attribute title_differentiation): up to 125 characters of comma-separated
+  // phrases shown under a title of 75 characters or fewer. Draft and approval only for now: not yet written to Amazon.
+  | "ITEM_HIGHLIGHTS"
   | "DESCRIPTION"
   // Passport-only fields: these never go to Amazon. Approving one of these drafts just saves the
   // AI-authored text into the Product Passport itself (see passport-draft-execution module), which

@@ -14,6 +14,7 @@ function listingField(actionType: string): string {
   if (actionType === "LISTING_TITLE_DRAFT_REVIEW") return "title";
   if (actionType === "LISTING_BULLETS_DRAFT_REVIEW") return "bullets";
   if (actionType === "LISTING_BACKEND_KEYWORDS_DRAFT_REVIEW") return "generic_keywords";
+  if (actionType === "LISTING_ITEM_HIGHLIGHTS_DRAFT_REVIEW") return "title_differentiation";
   if (actionType === "LISTING_DESCRIPTION_DRAFT_REVIEW") return "description";
   return "unsupported";
 }

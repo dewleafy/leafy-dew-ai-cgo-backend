@@ -11,6 +11,9 @@ t("long title blocks", codes(checkListingCompliance({ draftType: "TITLE", text: 
 t("76-character title blocks (Amazon limit is 75 since 27 July 2026)", codes(checkListingCompliance({ draftType: "TITLE", text: "x".repeat(76) })).includes("TITLE_TOO_LONG"));
 t("exactly 75 characters passes", !codes(checkListingCompliance({ draftType: "TITLE", text: "x".repeat(75) })).includes("TITLE_TOO_LONG"));
 t("old 190-character title now blocks", codes(checkListingCompliance({ draftType: "TITLE", text: ("word ").repeat(38).trim() })).includes("TITLE_TOO_LONG"));
+t("126-character Item Highlights block", codes(checkListingCompliance({ draftType: "ITEM_HIGHLIGHTS", text: "x".repeat(126) })).includes("ITEM_HIGHLIGHTS_TOO_LONG"));
+t("125-character Item Highlights pass", !codes(checkListingCompliance({ draftType: "ITEM_HIGHLIGHTS", text: "x".repeat(125) })).includes("ITEM_HIGHLIGHTS_TOO_LONG"));
+t("sentence-style Item Highlights warn", codes(checkListingCompliance({ draftType: "ITEM_HIGHLIGHTS", text: "Holds plants well. Looks great on walls" })).includes("ITEM_HIGHLIGHTS_SENTENCES"));
 t("empty text ok", checkListingCompliance({ draftType: "TITLE", text: "" }).length === 0);
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
