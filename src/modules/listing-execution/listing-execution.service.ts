@@ -10,6 +10,7 @@ import { amazonSpGet, amazonSpPatch } from "../amazon-sp/amazon-sp-client.servic
 import { AmazonSpRegion } from "../amazon-sp/amazon-sp.types";
 import { cleanText } from "../amazon-sp/amazon-sp-utils";
 import { env } from "../../config/env";
+import { itemHighlightsSendBlocker } from "../listing-drafts/item-highlights";
 import { ListingExecutionDraftType, ListingExecutionError, ListingExecutionResult } from "./listing-execution.types";
 
 const ACTION_ID_REGEX = /^[0-9a-f-]{8,64}$/i;
@@ -17,7 +18,8 @@ const ACTION_ID_REGEX = /^[0-9a-f-]{8,64}$/i;
 const ELIGIBLE_ACTION_TYPES = [
   "LISTING_TITLE_DRAFT_REVIEW",
   "LISTING_BULLETS_DRAFT_REVIEW",
-  "LISTING_DESCRIPTION_DRAFT_REVIEW"
+  "LISTING_DESCRIPTION_DRAFT_REVIEW",
+  "LISTING_ITEM_HIGHLIGHTS_DRAFT_REVIEW"
 ] as const;
 
 // Maps this app's internal listing-draft type onto the real Amazon Listings Items
@@ -28,7 +30,9 @@ const ELIGIBLE_ACTION_TYPES = [
 const ATTRIBUTE_NAME_BY_DRAFT_TYPE: Record<ListingExecutionDraftType, string> = {
   TITLE: "item_name",
   BULLETS: "bullet_point",
-  DESCRIPTION: "product_description"
+  DESCRIPTION: "product_description",
+  // Amazon "Submit modular titles" guide: Item Highlights are the title_differentiation attribute.
+  ITEM_HIGHLIGHTS: "title_differentiation"
 };
 
 // Amazon's Listings Items API requires an explicit language_tag per marketplace on
@@ -159,6 +163,35 @@ async function getRealAmazonProductType(input: {
   return fetchedProductType;
 }
 
+// Reads the title that is live on Amazon right now (read-only GET), used to confirm it is short enough
+// before Item Highlights are sent.
+async function readLiveItemName(input: {
+  sellerId: string;
+  sku: string;
+  amazonSellerId: string;
+  marketplaceId: string;
+  accessToken: string;
+  region: AmazonSpRegion;
+}): Promise<string | null> {
+  try {
+    const response = await amazonSpGet<{ summaries?: Array<{ itemName?: string }> }>({
+      path: `/listings/2021-08-01/items/${encodeURIComponent(input.amazonSellerId)}/${encodeURIComponent(input.sku)}`,
+      query: { marketplaceIds: [input.marketplaceId], includedData: ["summaries"] },
+      accessToken: input.accessToken,
+      region: input.region,
+      stage: "GET_LISTINGS_ITEM_FOR_ITEM_NAME"
+    });
+    return cleanTextLocal(response?.summaries?.[0]?.itemName) || null;
+  } catch (error) {
+    logger.warn("Could not read the live item name before sending Item Highlights.", {
+      sellerId: input.sellerId,
+      sku: input.sku,
+      message: error instanceof Error ? error.message : "Unknown error"
+    });
+    return null;
+  }
+}
+
 function buildAttributeValue(input: {
   draftType: ListingExecutionDraftType;
   proposedValue: string;
@@ -217,7 +250,7 @@ export async function executeListingContentAction(input: {
   if (!isEligible) {
     throw new ListingExecutionError(
       400,
-      "This action is not a title, bullets, or description listing draft, so it cannot be sent to Amazon here. Use the regular Approve button instead."
+      "This action is not a title, bullets, description, or item highlights listing draft, so it cannot be sent to Amazon here. Use the regular Approve button instead."
     );
   }
 
@@ -319,6 +352,12 @@ export async function executeListingContentAction(input: {
     );
   }
 
+  if (draftType === "ITEM_HIGHLIGHTS") {
+    const liveItemName = await readLiveItemName({ sellerId, sku, amazonSellerId, marketplaceId: connection.marketplace_id, accessToken, region: connection.region });
+    const blocker = itemHighlightsSendBlocker(proposedValue, liveItemName);
+    if (blocker) throw new ListingExecutionError(400, blocker);
+  }
+
   const languageTag = LANGUAGE_TAG_BY_MARKETPLACE[connection.marketplace_id] ?? "en_US";
   const attributeValue = buildAttributeValue({
     draftType,
@@ -405,4 +444,61 @@ export async function executeListingContentAction(input: {
     amazonResponse,
     row: approved.row
   };
+}
+
+// Asks Amazon to CHECK an Item Highlights draft without saving anything (Amazon's VALIDATION_PREVIEW
+// mode). Used to confirm the title_differentiation field works on a real listing before turning live
+// listing updates on. It never changes the listing and never changes the action's approval state.
+export async function previewItemHighlightsWithAmazon(input: {
+  sellerId: string;
+  actionId: string;
+}): Promise<{ ok: true; sku: string; liveItemName: string | null; blockedBeforeAmazon: string | null; amazonResponse: unknown; request: Record<string, unknown> }> {
+  const sellerId = cleanTextLocal(input.sellerId) || "default";
+  const actionId = cleanTextLocal(input.actionId);
+  if (!actionId || !ACTION_ID_REGEX.test(actionId)) throw new ListingExecutionError(400, "Invalid action id.");
+
+  const row = await getActionLedgerById(actionId);
+  if (!row || row.sellerId !== sellerId) throw new ListingExecutionError(404, "Action ledger row not found.");
+  if (row.actionType !== "LISTING_ITEM_HIGHLIGHTS_DRAFT_REVIEW") {
+    throw new ListingExecutionError(400, "Only Item Highlights drafts can be checked this way.");
+  }
+
+  const proposedValue = cleanTextLocal(row.payload?.proposedValue);
+  const sku = cleanTextLocal(row.sku);
+  if (!sku || !proposedValue) throw new ListingExecutionError(400, "This draft has no SKU or no text to check.");
+
+  const connection = await requireConnectedConnection(sellerId);
+  const accessToken = await getAmazonSpAccessToken(connection.id);
+  const amazonSellerId = cleanText(connection.amazon_seller_id) ?? cleanText(env.SP_API_AMAZON_SELLER_ID);
+  if (!amazonSellerId) throw new ListingExecutionError(503, "This seller's Amazon Seller ID is not confirmed yet.");
+
+  const productType = await getRealAmazonProductType({ sellerId, sku, amazonSellerId, marketplaceId: connection.marketplace_id, accessToken, region: connection.region });
+  if (!productType) throw new ListingExecutionError(503, "Could not confirm this product's Amazon product type.");
+
+  const liveItemName = await readLiveItemName({ sellerId, sku, amazonSellerId, marketplaceId: connection.marketplace_id, accessToken, region: connection.region });
+  const blockedBeforeAmazon = itemHighlightsSendBlocker(proposedValue, liveItemName);
+
+  const languageTag = LANGUAGE_TAG_BY_MARKETPLACE[connection.marketplace_id] ?? "en_US";
+  const requestBody = {
+    productType,
+    patches: [
+      { op: "replace", path: "/attributes/title_differentiation", value: buildAttributeValue({ draftType: "ITEM_HIGHLIGHTS", proposedValue, languageTag, marketplaceId: connection.marketplace_id }) }
+    ]
+  };
+  const request = { sku, productType, mode: "VALIDATION_PREVIEW", patches: requestBody.patches };
+
+  // Even when the live title is too long we still ask Amazon, so its own answer shows what it says about it.
+  try {
+    const amazonResponse = await amazonSpPatch<unknown>({
+      path: `/listings/2021-08-01/items/${encodeURIComponent(amazonSellerId)}/${encodeURIComponent(sku)}`,
+      query: { marketplaceIds: [connection.marketplace_id], mode: "VALIDATION_PREVIEW" },
+      body: requestBody,
+      accessToken,
+      region: connection.region,
+      stage: "PATCH_LISTINGS_ITEM_VALIDATION_PREVIEW"
+    });
+    return { ok: true, sku, liveItemName, blockedBeforeAmazon, amazonResponse, request };
+  } catch (error) {
+    throw new ListingExecutionError(502, `Amazon's check failed: ${describeAmazonError(error)}`);
+  }
 }
