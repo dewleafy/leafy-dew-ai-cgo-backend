@@ -2,7 +2,7 @@ import { SafeActionLedgerRow } from "../action-ledger/action-ledger.types";
 
 export type ListingExecutionMode = "SIMULATED" | "EXECUTED";
 
-export type ListingExecutionDraftType = "TITLE" | "BULLETS" | "DESCRIPTION";
+export type ListingExecutionDraftType = "TITLE" | "BULLETS" | "DESCRIPTION" | "ITEM_HIGHLIGHTS";
 
 export type ListingExecutionResult = {
   ok: true;

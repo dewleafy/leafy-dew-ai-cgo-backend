@@ -55,3 +55,19 @@ export function titleAllowsItemHighlights(title: string | null | undefined): boo
   const length = (title ?? "").trim().length;
   return length > 0 && length <= ITEM_NAME_MAX;
 }
+
+/**
+ * Last check before Item Highlights are sent to Amazon. Returns a plain-English reason to stop, or null when
+ * it is safe to send. Amazon rejects Item Highlights unless the live item name is 75 characters or fewer.
+ */
+export function itemHighlightsSendBlocker(highlights: string, liveItemName: string | null | undefined): string | null {
+  const text = highlights.trim();
+  if (!text) return "There are no Item Highlights to send.";
+  if (text.length > ITEM_HIGHLIGHTS_MAX) return `Item Highlights are ${text.length} characters; Amazon allows up to ${ITEM_HIGHLIGHTS_MAX}.`;
+  const name = (liveItemName ?? "").trim();
+  if (!name) return "Could not read this listing's current title from Amazon, so Item Highlights were not sent.";
+  if (name.length > ITEM_NAME_MAX) {
+    return `The live title is ${name.length} characters. Amazon accepts Item Highlights only with a title of ${ITEM_NAME_MAX} or fewer, so send the shorter title first.`;
+  }
+  return null;
+}

@@ -1,4 +1,4 @@
-import { fitItemHighlights, titleAllowsItemHighlights, ITEM_HIGHLIGHTS_MAX } from "../src/modules/listing-drafts/item-highlights";
+import { fitItemHighlights, itemHighlightsSendBlocker, titleAllowsItemHighlights, ITEM_HIGHLIGHTS_MAX } from "../src/modules/listing-drafts/item-highlights";
 let failed = 0;
 function t(name: string, ok: boolean) { console.log(`${ok ? "PASS" : "FAIL"} ${name}`); if (!ok) failed++; }
 
@@ -15,5 +15,10 @@ t("works without a title", fitItemHighlights("A, B", null) === "A, B");
 t("title of 75 characters allows highlights", titleAllowsItemHighlights("x".repeat(75)));
 t("title of 76 characters does not", !titleAllowsItemHighlights("x".repeat(76)));
 t("missing title does not", !titleAllowsItemHighlights(null) && !titleAllowsItemHighlights("  "));
+t("send: ok with a short live title", itemHighlightsSendBlocker("Teak frame, 6 tubes", "x".repeat(75)) === null);
+t("send: blocked when live title is 76 characters", (itemHighlightsSendBlocker("Teak frame", "x".repeat(76)) ?? "").includes("76 characters"));
+t("send: blocked when live title unreadable", itemHighlightsSendBlocker("Teak frame", null) !== null);
+t("send: blocked when over 125", itemHighlightsSendBlocker("x".repeat(126), "Short title") !== null);
+t("send: blocked when empty", itemHighlightsSendBlocker("  ", "Short title") !== null);
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
