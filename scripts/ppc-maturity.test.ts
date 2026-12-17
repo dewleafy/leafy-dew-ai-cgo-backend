@@ -55,8 +55,10 @@ const where = (r: any, term: string) => { for (const k of Object.keys(r)) if (Ar
   // ---------- Scenario 2: economics PASS — negatives / bid-down / harvesting rules
   setEcon("PASS");
   ROWS = [
-    ...term("neg too new", [1,2], { imp: 400, clk: 12, cost: 90, sales: 0, orders: 0 }),                      // 12 clicks but 2 days
-    ...term("neg mature", [1,3,5,8,9], { imp: 500, clk: 12, cost: 90, sales: 0, orders: 0 }),                // 12 clicks, 9-day span
+    ...term("neg too new", [1,2], { imp: 400, clk: 22, cost: 60, sales: 0, orders: 0 }),                      // 22 clicks but 2 days
+    ...term("neg mature", [1,3,5,8,9], { imp: 500, clk: 22, cost: 60, sales: 0, orders: 0 }),                // 22 clicks (limit 20), 9-day span
+    ...term("neg by spend", [1,3,5,8,9], { imp: 500, clk: 10, cost: 160, sales: 0, orders: 0 }),             // 10 clicks but Rs 160 (limit Rs 150 = 500 x 30%)
+    ...term("neg not yet", [1,3,5,8,9], { imp: 500, clk: 12, cost: 90, sales: 0, orders: 0 }),               // 12 clicks, Rs 90: old rule blocked it, new rule only watches
     ...term("bid one bad day", [1], { imp: 200, clk: 10, cost: 120, sales: 400, orders: 3 }),                // ACOS 30%
     ...term("bid enough days", [1,2,3,4], { imp: 200, clk: 10, cost: 120, sales: 400, orders: 3 }),
     ...term("harvest new", [1,2,3], { imp: 300, clk: 8, cost: 40, sales: 600, orders: 3 }),                  // good ACOS but only 3-day span
@@ -64,10 +66,21 @@ const where = (r: any, term: string) => { for (const k of Object.keys(r)) if (Ar
   ];
   r = await getAmazonAdsPpcRecommendations({ sellerId: "default", days: 14, targetAcos: 35 });
   console.log("\n[Scenario 2] economics = PASS");
-  check("negative with 12 clicks but only 2 days -> held to watchlist", where(r, "neg too new") === "watchlistWasteTerms", where(r, "neg too new"));
-  check("negative with 12 clicks over 9 days -> allowed", where(r, "neg mature") === "negativeKeywordCandidates", where(r, "neg mature"));
+  check("negative with 22 clicks but only 2 days -> held to watchlist", where(r, "neg too new") === "watchlistWasteTerms", where(r, "neg too new"));
+  check("negative with 22 clicks over 9 days -> allowed", where(r, "neg mature") === "negativeKeywordCandidates", where(r, "neg mature"));
+  check("negative by spend (10 clicks, Rs 160 >= Rs 150 limit) -> allowed", where(r, "neg by spend") === "negativeKeywordCandidates", where(r, "neg by spend"));
+  check("12 clicks and Rs 90 with no sale is only watched (was a negative at 8 clicks)", where(r, "neg not yet") === "watchlistWasteTerms", where(r, "neg not yet"));
+  const negItem = r.negativeKeywordCandidates.find((i) => i.searchTerm === "neg mature");
+  check("negative reason states the limit and suggests a lower bid first for relevant terms", !!negItem && /20 clicks or Rs 150/.test(negItem.reason) && /lowering the bid first/.test(negItem.reason), negItem?.reason.slice(0, 120));
   check("no bid cut from ONE bad day", where(r, "bid one bad day") === "monitorOnlyTerms", where(r, "bid one bad day"));
   check("bid cut allowed with 4 days of data", where(r, "bid enough days") === "bidDownCandidates", where(r, "bid enough days"));
+  const bidItem = r.bidDownCandidates.find((i) => i.searchTerm === "bid enough days");
+  const sug: any = bidItem?.bidSuggestion;
+  check("lower-bid card carries a suggested bid: Rs 12 average click cost, 30% ACOS vs 20% target -> capped 30% cut to Rs 8.4",
+    !!sug && sug.currentAverageCpc === 12 && sug.suggestedMaxBid === 8.4 && sug.changePercent === -30 && sug.fullFixBid === 8 && sug.reachesTargetInOneStep === false, JSON.stringify(sug));
+  check("suggestion shows the break-even click cost (Rs 12 at 30% break-even ACOS)", !!sug && sug.breakEvenCpc === 12, String(sug?.breakEvenCpc));
+  check("reason text names the new bid and that it is based on average click cost", !!bidItem && /Rs 8\.4/.test(bidItem.reason) && /average click cost paid/.test(bidItem.reason), bidItem?.reason.slice(0, 140));
+  check("a card that is not a lower-bid card has no suggested bid", (r.monitorOnlyTerms.find((i) => i.searchTerm === "bid one bad day")?.bidSuggestion ?? null) === null);
   check("exact-match harvest needs 7-day span (3 days held)", where(r, "harvest new") === "monitorOnlyTerms", where(r, "harvest new"));
   check("exact-match harvest allowed after 9-day span", where(r, "harvest mature") === "exactMatchOpportunities", where(r, "harvest mature"));
 
