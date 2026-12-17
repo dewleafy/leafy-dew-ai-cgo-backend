@@ -144,7 +144,7 @@ function proposedTitle(product: ProductContext): string | null {
 
   const features = arrayText(product.passport?.key_features).slice(0, 2);
   const category = cleanText(product.passport?.category) ?? cleanText(product.passport?.product_type) ?? cleanText(product.listing?.product_type);
-  return [name, features.join(" "), category].filter(Boolean).join(" | ").slice(0, 190);
+  return [name, features.join(" "), category].filter(Boolean).join(" | ").slice(0, 75).trim();
 }
 
 function buildProductFactsBlock(product: ProductContext): string {
@@ -190,7 +190,7 @@ function factsHashFor(product: ProductContext): string {
 
 const AI_DRAFT_INSTRUCTIONS: Record<AiDraftType, string> = {
   TITLE:
-    'Write ONE Amazon product listing title using only the facts given below. Do not invent specs, certifications, or claims that are not stated. Keep it under 190 characters, no ALL CAPS, no promotional superlatives ("best", "#1", "guaranteed"), no emojis, no HTML. Reply with ONLY the title text and nothing else.',
+    'Write ONE Amazon product listing title using only the facts given below. Do not invent specs, certifications, or claims that are not stated. Keep it at 75 characters or fewer including spaces and the brand name (Amazon limit since 27 July 2026), no ALL CAPS, no promotional superlatives ("best", "#1", "guaranteed"), no emojis, no HTML. Reply with ONLY the title text and nothing else.',
   BULLETS:
     'Write exactly 5 concise, benefit-led Amazon bullet points using only the facts given below. Do not invent specs, certifications, or claims that are not stated. Each bullet under 200 characters, plain text, no numbering, no bullet characters, no HTML, no emojis. Reply with each bullet on its own line and nothing else.',
   DESCRIPTION:
@@ -311,13 +311,13 @@ async function buildCandidates(
   // checked up front by the caller — skipping here means never spending a real AI call on a
   // draft that would just be discarded as a duplicate afterward.
 
-  if (!skipTypes.has("TITLE") && (!title || title.length < 40 || title.length > 200)) {
+  if (!skipTypes.has("TITLE") && (!title || title.length < 40 || title.length > 75)) {
     const ai = await draftValueWithAi({ product, draftType: "TITLE", fallback: proposedTitle(product), aiState });
     candidates.push({
       draftType: "TITLE",
       currentValue: title,
       proposedValue: ai.value,
-      reason: !title ? "Listing title is missing." : title.length < 40 ? "Listing title is short and may miss search context." : "Listing title is too long for safe marketplace review.",
+      reason: !title ? "Listing title is missing." : title.length < 40 ? "Listing title is short and may miss search context." : "Listing title is over Amazon's 75-character limit (since 27 July 2026).",
       confidenceLabel: ai.aiCall ? "HIGH" : "MEDIUM",
       riskLevel: "MEDIUM",
       metadata: { currentLength: title?.length ?? 0, aiCall: ai.aiCall, aiBlockedReason: ai.aiBlockedReason }

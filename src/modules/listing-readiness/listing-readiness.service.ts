@@ -100,8 +100,8 @@ function scoreTitleReadiness(product: ProductPassportRow): ListingReadinessSecti
   else missingItems.push("color");
 
   const titleLength = product.product_name?.trim().length ?? 0;
-  if (titleLength >= 20 && titleLength <= 160) score += 10;
-  else missingItems.push("product_name_length_20_to_160_chars");
+  if (titleLength >= 20 && titleLength <= 75) score += 10;
+  else missingItems.push("product_name_length_20_to_75_chars");
 
   return buildSection(score, missingItems);
 }

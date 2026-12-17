@@ -209,18 +209,20 @@ function computePriceScore(input: { price: number | null; competitorAveragePrice
   };
 }
 
-function titleLengthComponent(titleLength: number | null): { term: number; input: SubScoreInput } {
+export function titleLengthComponent(titleLength: number | null): { term: number; input: SubScoreInput } {
   if (titleLength === null) {
     return { term: 0, input: missingInput("No fetched title length for this listing yet.") };
   }
-  // 1.0 inside the sheet's 150-200 char target band; scaled down the further outside it, down to 0.
+  // Amazon's limit is 75 characters since 27 July 2026 (all categories except media).
+  // 1.0 from 40 to 75 characters; a shorter title scales down toward 0; a longer one is over the
+  // limit, so it scales down to 0 by 150 characters.
   let score: number;
-  if (titleLength >= 150 && titleLength <= 200) {
+  if (titleLength >= 40 && titleLength <= 75) {
     score = 1;
-  } else if (titleLength < 150) {
-    score = clamp(titleLength / 150, 0, 1);
+  } else if (titleLength < 40) {
+    score = clamp(titleLength / 40, 0, 1);
   } else {
-    score = clamp(1 - (titleLength - 200) / 200, 0, 1);
+    score = clamp(1 - (titleLength - 75) / 75, 0, 1);
   }
   return { term: score * 40, input: realInput(titleLength) };
 }
