@@ -11,6 +11,7 @@ import {
   negativeCostLimit,
   NEGATIVE_MIN_CLICKS
 } from "./ppc-bid-rules";
+import { buildCampaignSettingWarnings, CampaignSettingsRow, DynamicBidding } from "./ppc-campaign-settings";
 
 export type RecommendationCategory =
   | "exactMatchOpportunities"
@@ -631,6 +632,35 @@ async function listSearchTermMetrics(input: {
   return (data ?? []) as SearchTermMetricRow[];
 }
 
+/** Placement boosts and bid strategy for campaigns, from the campaign data the app already stores. */
+async function loadCampaignSettings(input: { sellerId: string; campaignIds: string[] }): Promise<CampaignSettingsRow[]> {
+  if (input.campaignIds.length === 0) return [];
+
+  try {
+    const { data, error } = await supabase
+      .from("amazon_ads_campaigns")
+      .select("campaign_id, name, dynamic_bidding:raw_data->dynamicBidding")
+      .eq("seller_id", input.sellerId)
+      .in("campaign_id", input.campaignIds)
+      .limit(1000);
+
+    if (error) {
+      logSafeAmazonAdsSupabaseError("Could not load campaign settings for PPC recommendations.", error);
+      return [];
+    }
+
+    return ((data ?? []) as Array<{ campaign_id: string; name: string | null; dynamic_bidding: DynamicBidding }>).map((row) => ({
+      campaignId: row.campaign_id,
+      name: row.name,
+      dynamicBidding: row.dynamic_bidding ?? null
+    }));
+  } catch (error) {
+    // Never block recommendations because this extra check failed.
+    logger.warn("Could not check campaign settings for PPC recommendations.", { message: error instanceof Error ? error.message : String(error) });
+    return [];
+  }
+}
+
 export async function getAmazonAdsPpcRecommendations(input: {
   sellerId: string;
   days: number;
@@ -803,12 +833,22 @@ export async function getAmazonAdsPpcRecommendations(input: {
   // effectiveTargetAcos here is just the ceiling the caller asked for.
   const effectiveTargetAcos = roundTwo(input.targetAcos);
   const profitDataStatus: PpcRecommendationResponse["profitDataStatus"] = termsWithoutEconomics > 0 ? "MISSING_COST_DATA" : "AVAILABLE";
-  const warnings =
-    termsWithoutEconomics > 0
+  const spendByCampaign = new Map<string, number>();
+  for (const accumulator of grouped.values()) {
+    spendByCampaign.set(accumulator.campaignId, (spendByCampaign.get(accumulator.campaignId) ?? 0) + accumulator.cost);
+  }
+  const campaignSettingWarnings = buildCampaignSettingWarnings({
+    campaigns: await loadCampaignSettings({ sellerId: input.sellerId, campaignIds: [...spendByCampaign.keys()] }),
+    spendByCampaign
+  });
+  const warnings = [
+    ...(termsWithoutEconomics > 0
       ? [
           `${termsWithoutEconomics} of ${grouped.size} search terms belong to ad groups with no usable product cost data (or not yet linked to a product). Profit-safe actions are blocked for those terms until landed cost and fees are added.`
         ]
-      : [];
+      : []),
+    ...campaignSettingWarnings
+  ];
 
   return {
     ok: true,

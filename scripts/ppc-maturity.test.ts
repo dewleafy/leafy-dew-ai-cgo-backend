@@ -1,6 +1,6 @@
 // Dummy values so env validation passes; no real network or database is touched.
 for (const [k, v] of Object.entries({ SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "x", APP_BASE_URL: "http://x", ENCRYPTION_KEY: "x", AMAZON_LWA_CLIENT_ID: "x", AMAZON_LWA_CLIENT_SECRET: "x", AMAZON_APP_ID: "x" })) process.env[k] ??= v;
-let ECONS: Record<string, any> = {}; let ROWS: any[] = [];
+let ECONS: Record<string, any> = {}; let ROWS: any[] = []; let CAMPAIGNS: any[] = [];
 const ASIN_A = "B0AAAAAAAA";
 let ADV: any[] = [{ campaign_id: "C1", ad_group_id: "G1", advertised_asin: ASIN_A, advertised_sku: "SKU-A", cost: 100 }];
 const setEcon = (status: string) => { ECONS = { [ASIN_A]: econ(status, ASIN_A) }; };
@@ -16,6 +16,7 @@ const setEcon = (status: string) => { ECONS = { [ASIN_A]: econ(status, ASIN_A) }
     const wanted = (u.searchParams.get("asin") ?? "").replace(/^in\.\(|\)$/g, "").split(",").map((s) => s.replace(/"/g, "").trim()).filter(Boolean);
     body = Object.values(ECONS).filter((r: any) => wanted.includes(r.asin)).sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
   }
+  else if (table === "amazon_ads_campaigns") body = CAMPAIGNS;
   else if (table === "amazon_sp_orders") body = SOLD > 0 ? [{ amazon_order_id: "O1" }] : [];
   else if (table === "amazon_sp_order_items") body = SOLD > 0 ? [{ asin: ASIN_A, quantity_ordered: SOLD }] : [];
   else if (table === "amazon_sp_returns") body = RETURNED > 0 ? [{ asin: ASIN_A, quantity: RETURNED }] : [];
@@ -141,6 +142,29 @@ const where = (r: any, term: string) => { for (const k of Object.keys(r)) if (Ar
   r = await getAmazonAdsPpcRecommendations({ sellerId: "default", days: 14, targetAcos: 35 });
   check("tiny sample (4 units) is ignored, not treated as a return problem", where(r, "harvest mature") === "exactMatchOpportunities", where(r, "harvest mature"));
   SOLD = 0; RETURNED = 0;
+
+  // ---------- Scenario 7: campaign setting warnings (placement boosts, up-and-down bidding)
+  setEcon("PASS");
+  ROWS = [...term("spender", [1,2,3], { imp: 300, clk: 30, cost: 200, sales: 0, orders: 0 }, "C1", "G1"), ...term("quiet", [1,2], { imp: 50, clk: 2, cost: 5, sales: 0, orders: 0 }, "C2", "G2")];
+  CAMPAIGNS = [
+    { campaign_id: "C1", name: "Big auto campaign", dynamic_bidding: { strategy: "LEGACY_FOR_SALES", placementBidding: [{ placement: "PLACEMENT_REST_OF_SEARCH", percentage: 10 }, { placement: "PLACEMENT_PRODUCT_PAGE", percentage: 10 }] } },
+    { campaign_id: "C2", name: "Quiet campaign", dynamic_bidding: { strategy: "AUTO_FOR_SALES", placementBidding: [{ placement: "PLACEMENT_REST_OF_SEARCH", percentage: 50 }] } }
+  ];
+  r = await getAmazonAdsPpcRecommendations({ sellerId: "default", days: 14, targetAcos: 35 });
+  console.log("\n[Scenario 7] campaign settings");
+  const bigWarn = r.warnings.find((w) => w.includes("Big auto campaign"));
+  check("campaign with rest-of-search and product-page boosts that spent money gets a warning", !!bigWarn && /\+10% on rest of search and \+10% on product pages/.test(bigWarn), bigWarn?.slice(0, 160));
+  check("warning says how much it spent", !!bigWarn && /spent Rs 200/.test(bigWarn), bigWarn?.slice(0, 60));
+  check("down-only strategy is not warned about as up-and-down", !!bigWarn && !/up and down/.test(bigWarn));
+  const quietWarn = r.warnings.find((w) => w.includes("Quiet campaign"));
+  check("campaign with boosts and up-and-down bidding is also warned (spent Rs 5)", !!quietWarn && /\+50% on rest of search/.test(quietWarn) && /up and down/.test(quietWarn), quietWarn?.slice(0, 160));
+  CAMPAIGNS = [{ campaign_id: "C3", name: "Never ran", dynamic_bidding: { strategy: "AUTO_FOR_SALES", placementBidding: [{ placement: "PLACEMENT_REST_OF_SEARCH", percentage: 50 }] } }];
+  r = await getAmazonAdsPpcRecommendations({ sellerId: "default", days: 14, targetAcos: 35 });
+  check("a campaign that spent nothing in the period is not warned about", !r.warnings.some((w) => w.includes("Never ran")));
+  CAMPAIGNS = [{ campaign_id: "C1", name: "Top only", dynamic_bidding: { strategy: "LEGACY_FOR_SALES", placementBidding: [{ placement: "PLACEMENT_TOP", percentage: 30 }] } }];
+  r = await getAmazonAdsPpcRecommendations({ sellerId: "default", days: 14, targetAcos: 35 });
+  check("a top-of-search boost alone is not warned about", !r.warnings.some((w) => w.includes("Top only")));
+  CAMPAIGNS = [];
 
   // ---------- Scenario 4: previously SAVED recommendations re-entering the approval queue
   const { savedRecommendationMaturity } = await import("../src/modules/amazon-ads/ppc-data-maturity");
