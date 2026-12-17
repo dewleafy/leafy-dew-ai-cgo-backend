@@ -8,6 +8,9 @@ t("price wording blocks", codes(checkListingCompliance({ draftType: "TITLE", tex
 t("invented BIS blocks", codes(checkListingCompliance({ draftType: "BULLETS", text: "BIS certified material" })).includes("UNVERIFIED_CERTIFICATION"));
 t("known BIS allowed", !codes(checkListingCompliance({ draftType: "BULLETS", text: "BIS certified material", knownFacts: "Made of BIS certified material" })).includes("UNVERIFIED_CERTIFICATION"));
 t("long title blocks", codes(checkListingCompliance({ draftType: "TITLE", text: "a ".repeat(120) })).includes("TITLE_TOO_LONG"));
+t("76-character title blocks (Amazon limit is 75 since 27 July 2026)", codes(checkListingCompliance({ draftType: "TITLE", text: "x".repeat(76) })).includes("TITLE_TOO_LONG"));
+t("exactly 75 characters passes", !codes(checkListingCompliance({ draftType: "TITLE", text: "x".repeat(75) })).includes("TITLE_TOO_LONG"));
+t("old 190-character title now blocks", codes(checkListingCompliance({ draftType: "TITLE", text: ("word ").repeat(38).trim() })).includes("TITLE_TOO_LONG"));
 t("empty text ok", checkListingCompliance({ draftType: "TITLE", text: "" }).length === 0);
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
