@@ -4,6 +4,13 @@ import { supabase } from "../../db/supabase";
 import { ProductEconomicsRow, ProductProfitStatus } from "../product-economics/product-economics.types";
 import { logSafeAmazonAdsSupabaseError } from "./amazon-ads-client.service";
 import { evaluatePpcDataMaturity, inclusiveSpanDays, PpcDataMaturity } from "./ppc-data-maturity";
+import {
+  BidSuggestion,
+  computeBidSuggestion,
+  isNegativeCandidate,
+  negativeCostLimit,
+  NEGATIVE_MIN_CLICKS
+} from "./ppc-bid-rules";
 
 export type RecommendationCategory =
   | "exactMatchOpportunities"
@@ -105,6 +112,8 @@ export type RecommendationItem = {
   strategyVersion: "ai_cgo_v2_2_shadow_mode";
   /** Blueprint §12 data-maturity check result for this recommendation. */
   dataMaturity: PpcDataMaturity;
+  /** New bid to consider. Only set on "lower bid" cards. Based on average click cost, not the bid set in Amazon. */
+  bidSuggestion?: BidSuggestion | null;
 };
 
 export type HeldBackTerm = {
@@ -345,8 +354,14 @@ function getRecommendationDetails(input: {
   category: RecommendationCategory;
   recommendedAction: RecommendationAction;
   reason: string;
+  bidSuggestion?: BidSuggestion | null;
 } {
   const { evidence, isAsinLike, effectiveTargetAcos, productEconomics, costDataMissing } = input;
+  // Spend that has already cost more than the product can afford for one sale (see ppc-bid-rules.ts).
+  const negativeSpendLimit = negativeCostLimit({
+    sellingPrice: productEconomics ? toNumber(productEconomics.selling_price) : null,
+    breakEvenAcos: productEconomics ? toNumber(productEconomics.break_even_acos) : null
+  });
 
   if (costDataMissing && evidence.orders > 0 && evidence.sales > 0) {
     return {
@@ -393,27 +408,40 @@ function getRecommendationDetails(input: {
     };
   }
 
-  if (evidence.sales === 0 && (evidence.clicks >= 8 || evidence.cost >= 25)) {
+  if (isNegativeCandidate({ clicks: evidence.clicks, cost: evidence.cost, sales: evidence.sales, costLimit: negativeSpendLimit })) {
     return {
       category: isAsinLike ? "negativeProductTargetCandidates" : "negativeKeywordCandidates",
       recommendedAction: "ADD_NEGATIVE_AFTER_APPROVAL",
-      reason: "This term has spend or clicks without sales, so it is a negative candidate after human approval."
+      reason: `This term has had ${evidence.clicks} clicks and Rs ${evidence.cost} of spend with no sales, past the limit of ${NEGATIVE_MIN_CLICKS} clicks or Rs ${negativeSpendLimit}, so it is a negative candidate after human approval. If the term is relevant to the product, lowering the bid first may be better.`
     };
   }
 
-  if (evidence.sales === 0 && evidence.clicks >= 3 && evidence.clicks <= 7) {
+  if (evidence.sales === 0 && evidence.clicks >= 3) {
     return {
       category: "watchlistWasteTerms",
       recommendedAction: "MONITOR_DO_NOT_NEGATIVE_YET",
-      reason: "This term has some clicks without sales, but the data is still too light for an immediate negative."
+      reason: `This term has some clicks without sales, but fewer than ${NEGATIVE_MIN_CLICKS} clicks and under Rs ${negativeSpendLimit} of spend. With few sales overall, no sale after this many clicks is common, so it is too early for a negative.`
     };
   }
 
   if (evidence.orders > 0 && evidence.acos !== null && evidence.acos > effectiveTargetAcos) {
+    const bidSuggestion = computeBidSuggestion({
+      cpc: evidence.cpc,
+      acos: evidence.acos,
+      targetAcos: effectiveTargetAcos,
+      breakEvenAcos: productEconomics && toNumber(productEconomics.break_even_acos) > 0 ? toNumber(productEconomics.break_even_acos) : null
+    });
+    const suggestionText = bidSuggestion
+      ? ` Suggested: lower the maximum bid to about Rs ${bidSuggestion.suggestedMaxBid} (${bidSuggestion.changePercent}% from the Rs ${bidSuggestion.currentAverageCpc} average click cost).` +
+        (bidSuggestion.reachesTargetInOneStep ? "" : ` One cut is capped at ${bidSuggestion.stepCapPercent}%, so more steps will probably be needed to reach the target (Rs ${bidSuggestion.fullFixBid}).`) +
+        (bidSuggestion.breakEvenCpc !== null ? ` The most this term can cost per click and still break even is about Rs ${bidSuggestion.breakEvenCpc}.` : "") +
+        " This is worked out from the average click cost paid, not from the bid currently set in Amazon."
+      : "";
     return {
       category: "bidDownCandidates",
       recommendedAction: "LOWER_BID_AFTER_APPROVAL",
-      reason: "This term converts, but ACOS is above the effective target ACOS, so consider lowering the bid after approval."
+      reason: "This term converts, but ACOS is above the effective target ACOS, so consider lowering the bid after approval." + suggestionText,
+      bidSuggestion
     };
   }
 
@@ -759,7 +787,9 @@ export async function getAmazonAdsPpcRecommendations(input: {
       profitEvidence: createProfitEvidence(productEconomics, economicsContext),
       ruleVersion: "profit_ppc_v1",
       strategyVersion: "ai_cgo_v2_2_shadow_mode",
-      dataMaturity
+      dataMaturity,
+      // Only a card that is still a "lower bid" card keeps its suggested bid (a held-back one does not).
+      bidSuggestion: details.category === "bidDownCandidates" ? rawDetails.bidSuggestion ?? null : null
     };
 
     categories[details.category].push(item);
@@ -887,7 +917,7 @@ export async function saveAmazonAdsPpcRecommendations(input: {
         risk_level: item.riskLevel,
         expected_profit_impact: null,
         reason: item.reason,
-        evidence: { ...item.evidence, dataMaturity: item.dataMaturity },
+        evidence: { ...item.evidence, dataMaturity: item.dataMaturity, ...(item.bidSuggestion ? { bidSuggestion: item.bidSuggestion } : {}) },
         profit_evidence: item.profitEvidence,
         status: "NEW",
         rule_version: item.ruleVersion,
