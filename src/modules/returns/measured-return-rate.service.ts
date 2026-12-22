@@ -1,3 +1,4 @@
+import { RETURN_KEY_COLUMNS, uniqueReturns } from "./unique-returns";
 import { supabase } from "../../db/supabase";
 
 // Measured (not assumed) return rate per product: units returned / units sold over a window,
@@ -70,7 +71,7 @@ export async function getMeasuredReturnRates(
 
   let returnsQuery = supabase
     .from("amazon_sp_returns")
-    .select("asin, sku, quantity, reason")
+    .select(`asin, reason, ${RETURN_KEY_COLUMNS}`)
     .eq("seller_id", sellerId)
     .gte("return_date", since)
     .limit(5000);
@@ -79,7 +80,7 @@ export async function getMeasuredReturnRates(
   if (returnsError) throw returnsError;
 
   const returned = new Map<string, { units: number; sku: string | null; reasons: Map<string, number> }>();
-  for (const row of (returns ?? []) as { asin: string | null; sku: string | null; quantity: unknown; reason: string | null }[]) {
+  for (const row of uniqueReturns((returns ?? []) as unknown as { asin: string | null; sku: string | null; quantity: number | null; reason: string | null }[])) {
     const asin = String(row.asin ?? "").trim().toUpperCase();
     if (!asin) continue;
     const units = num(row.quantity) || 1;

@@ -1,3 +1,4 @@
+import { RETURN_KEY_COLUMNS, uniqueReturns } from "../returns/unique-returns";
 import { supabase } from "../../db/supabase";
 import type { MoneyBrandFilter } from "./money.types";
 import { brandMatches, getAdRules, type AdRules, DEFAULT_AD_RULES } from "./money.service";
@@ -177,7 +178,7 @@ export async function loadRecoveryInputs(sellerId: string, brand: MoneyBrandFilt
     supabase.from("amazon_sp_listings").select("sku, asin, product_name, listing_status, quantity, price").eq("seller_id", sellerId).eq("listing_status", "Active"),
     supabase.from("amazon_listing_details").select("sku, completeness_score, error_issue_count, image_count").eq("seller_id", sellerId),
     supabase.from("amazon_sp_orders").select("amazon_order_id, order_status, purchase_date").eq("seller_id", sellerId).gte("purchase_date", since90).limit(5000),
-    supabase.from("amazon_sp_returns").select("sku, quantity").eq("seller_id", sellerId).gte("return_date", since60).limit(5000),
+    supabase.from("amazon_sp_returns").select(RETURN_KEY_COLUMNS).eq("seller_id", sellerId).gte("return_date", since60).limit(5000),
     supabase.from("amazon_ads_advertised_product_daily_metrics").select("advertised_sku, impressions, clicks, cost, orders").eq("seller_id", sellerId).gte("report_date", since7).limit(10000)
   ]);
   if (listingsRes.error || ordersRes.error) throw new Error("Could not load data for sales recovery.");
@@ -203,7 +204,7 @@ export async function loadRecoveryInputs(sellerId: string, brand: MoneyBrandFilt
     }
   }
   const returnsBySku = new Map<string, number>();
-  for (const r of (returnsRes.data ?? []) as Array<{ sku: string | null; quantity: number | null }>) {
+  for (const r of uniqueReturns((returnsRes.data ?? []) as unknown as Array<{ sku: string | null; quantity: number | null }>)) {
     if (r.sku) returnsBySku.set(r.sku, (returnsBySku.get(r.sku) ?? 0) + (r.quantity ?? 1));
   }
   const adsBySku = new Map<string, { impr: number; clicks: number; cost: number; orders: number }>();

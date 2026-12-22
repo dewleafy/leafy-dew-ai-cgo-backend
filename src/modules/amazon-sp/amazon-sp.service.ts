@@ -1,3 +1,4 @@
+import { uniqueReturns } from "../returns/unique-returns";
 import { logger } from "../../utils/logger";
 import axios from "axios";
 import { gunzipSync } from "zlib";
@@ -2326,6 +2327,7 @@ function parseReturnsReportText(text: string): ReturnsReportParsedResult {
   const returns: ReturnSyncItem[] = [];
   let skippedCount = 0;
 
+  const seenItems = new Map<string, number>();
   for (const [rowOffset, line] of lines.slice(1).entries()) {
     const rowIndex = rowOffset + 1;
     const cells = splitTabDelimitedLine(line);
@@ -2372,15 +2374,12 @@ function parseReturnsReportText(text: string): ReturnsReportParsedResult {
     // A real per-unit identifier (license plate number or RMA id) is the ideal dedupe key; fall
     // back to a composite of the fields that are actually present so a re-sync of the same
     // report upserts cleanly instead of creating duplicate rows.
-    const returnLineId =
-      licensePlateNumber ??
-      [
-        amazonOrderId ?? "unknown-order",
-        orderItemId ?? "unknown-item",
-        sku ?? "unknown-sku",
-        returnDate ?? "unknown-date",
-        rowIndex
-      ].join("|");
+    // Without a return number, rows are told apart by how often the same item and day has already
+    // appeared in this report, so the key stays the same when the report's row order changes.
+    const sameItem = [amazonOrderId ?? "unknown-order", orderItemId ?? "unknown-item", sku ?? "unknown-sku", returnDate ?? "unknown-date"].join("|");
+    const occurrence = (seenItems.get(sameItem) ?? 0) + 1;
+    if (!licensePlateNumber) seenItems.set(sameItem, occurrence);
+    const returnLineId = licensePlateNumber ?? `${sameItem}|${occurrence}`;
 
     if (!returnLineId) {
       skippedCount += 1;
@@ -2586,7 +2585,7 @@ export async function listAmazonSpReturns(sellerIdInput: string, daysInput: numb
     throw new Error("Could not load Amazon SP-API returns from Supabase.");
   }
 
-  return (data ?? []) as AmazonSpReturnRow[];
+  return uniqueReturns((data ?? []) as AmazonSpReturnRow[]);
 }
 
 type AmazonSpReportListEntry = {
