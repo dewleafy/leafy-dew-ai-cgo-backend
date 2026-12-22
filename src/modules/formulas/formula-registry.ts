@@ -6,6 +6,10 @@ export const FORMULA_REGISTRY = {
   F2: { name: "How sure we are", formula: "Wilson 95% range: (p + z²/2n ± z·√(p(1−p)/n + z²/4n²)) / (1 + z²/n), z = 1.96" },
   F5: { name: "Break-even ad cost", formula: "Break-even ACoS = profit before ads / price; break-even ROAS = 1 / ACoS" },
   F6: { name: "Ad results", formula: "ACoS = ad spend / ad sales; ROAS = ad sales / ad spend; TACoS = ad spend / all sales" },
+  F14: { name: "Visits needed for a test", formula: "n per side = 7.84 × (p1(1−p1) + p0(1−p0)) / (p1 − p0)²" },
+  F17: { name: "Is it worth doing", formula: "Expected value = chance of success × gain − cost; chance = (wins + 1) / (tests + 2)" },
+  F7: { name: "Return rate", formula: "Returned units / shipped units" },
+  F10: { name: "Stock days", formula: "Stock in hand / units sold per day" },
   BID: { name: "Safe bid", formula: "Share of ad clicks that buy x profit before ads per order" }
 } as const;
 
