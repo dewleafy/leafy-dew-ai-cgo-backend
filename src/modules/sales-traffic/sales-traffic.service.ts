@@ -83,13 +83,21 @@ export async function getSalesTrafficSummary(sellerId: string, daysInput = 14): 
 
   // Ad spend and ad-attributed sales for the same window, per ASIN.
   const adByAsin = new Map<string, { spend: number; sales: number }>();
-  const { data: adData } = await supabase
-    .from("amazon_ads_advertised_product_daily_metrics")
-    .select("advertised_asin, cost, sales")
-    .eq("seller_id", sellerId)
-    .gte("report_date", splitDate)
-    .limit(20000);
-  for (const r of (adData ?? []) as Array<{ advertised_asin: string | null; cost: number | null; sales: number | null }>) {
+  // Read in pages here too: a 30-day window can pass 1000 ad rows.
+  const adData: unknown[] = [];
+  for (let from = 0; ; from += 1000) {
+    const page = await supabase
+      .from("amazon_ads_advertised_product_daily_metrics")
+      .select("advertised_asin, cost, sales")
+      .eq("seller_id", sellerId)
+      .gte("report_date", splitDate)
+      .order("id", { ascending: true })
+      .range(from, from + 999);
+    if (page.error) throw new Error(page.error.message);
+    adData.push(...(page.data ?? []));
+    if ((page.data ?? []).length < 1000) break;
+  }
+  for (const r of adData as Array<{ advertised_asin: string | null; cost: number | null; sales: number | null }>) {
     if (!r.advertised_asin) continue;
     const e = adByAsin.get(r.advertised_asin) ?? { spend: 0, sales: 0 };
     e.spend += num(r.cost);
