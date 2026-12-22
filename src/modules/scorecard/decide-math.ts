@@ -87,6 +87,25 @@ function pageTest(kind: "NOT_CLICKED" | "NOT_BOUGHT", p0: number, p1: number, pe
   };
 }
 
+export type ReturnRow = { asin: string | null; amazon_order_id: string | null; quantity: number | null };
+
+// Returned units per product. The same return can be stored more than once, so each order counts
+// once per product. Only orders that are also in the shipped count are used, so the rate compares like with like.
+export function countReturns(rows: ReturnRow[], shippedOrders: Set<string>): Map<string, number> {
+  const perOrder = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.asin || !r.amazon_order_id) continue;
+    const key = `${r.amazon_order_id}|${r.asin}`;
+    if (shippedOrders.has(key)) perOrder.set(key, Math.max(perOrder.get(key) ?? 0, r.quantity || 1));
+  }
+  const totals = new Map<string, number>();
+  for (const [key, units] of perOrder) {
+    const asin = key.split("|")[1];
+    totals.set(asin, (totals.get(asin) ?? 0) + units);
+  }
+  return totals;
+}
+
 // One product's next steps. An empty list means: decide nothing now.
 export function decide(i: DecideInput): Proposal[] {
   const a = ASSUMPTIONS;
@@ -119,7 +138,9 @@ export function decide(i: DecideInput): Proposal[] {
   if (i.returnedUnits >= a.minReturns && returnRate >= a.returnRate) {
     out.push(task("RETURNS", "Buyers send it back", `${i.returnedUnits} returned of ${i.shippedUnits} shipped (90 days), ${pct(returnRate)}`,
       "Fix packing, listing claims or quality, using the return reasons.", `Return rate below ${pct(a.returnRate)}.`, ["F7"]));
-  } else if (clickRate && i.impressions >= a.minImpressions && clickRate.high < a.lowClickRate) {
+  }
+  // Returns are a separate job; the product page can still have its own problem.
+  if (clickRate && i.impressions >= a.minImpressions && clickRate.high < a.lowClickRate) {
     const p1 = Math.max(clickRate.rate * 2, a.lowClickRate);
     const extraClicks = (p1 - clickRate.rate) * i.impressions * perMonth;
     const gain = Math.max(extraClicks * (salesPerClick * i.profitBeforeAds - (i.paidPerClick ?? 0)), 0);
