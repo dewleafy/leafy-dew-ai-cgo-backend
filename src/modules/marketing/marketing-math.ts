@@ -35,9 +35,11 @@ export function adAction(p: AdProduct): AdAction {
 
 // F26: what the ads earned before ad cost, divided by what they cost. Under 1 loses money.
 // Products without a cost cannot be worked out, so they are left out of both sides.
+// With fewer clicks than we need to judge one product, no ratio is given at all.
 export function channelReturn(products: AdProduct[]) {
   const known = products.filter((p) => p.breakEvenAcos !== null);
   const spend = known.reduce((a, p) => a + p.adSpend, 0);
   const contribution = known.reduce((a, p) => a + p.adSales * (p.breakEvenAcos as number), 0);
-  return { spend: r2(spend), contribution: r2(contribution), ratio: spend > 0 ? r2(contribution / spend) : null };
+  const clicks = known.reduce((a, p) => a + p.clicks, 0);
+  return { spend: r2(spend), contribution: r2(contribution), ratio: spend > 0 && clicks >= MIN_CLICKS_TO_JUDGE ? r2(contribution / spend) : null };
 }

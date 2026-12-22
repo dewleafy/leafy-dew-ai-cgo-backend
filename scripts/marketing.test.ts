@@ -10,4 +10,5 @@ assert.equal(adAction({ clicks: 50, adSpend: 100, adSales: 0, breakEvenAcos: 0.3
 assert.equal(adAction({ clicks: 50, adSpend: 100, adSales: 500, breakEvenAcos: 0.3 }), "ROOM_TO_GROW");
 assert.equal(adAction({ clicks: 50, adSpend: 100, adSales: 500, breakEvenAcos: null }), "NO_COST");
 assert.deepEqual(channelReturn([{ clicks: 50, adSpend: 6000, adSales: 15980, breakEvenAcos: 0.282 }, { clicks: 5, adSpend: 100, adSales: 0, breakEvenAcos: null }]), { spend: 6000, contribution: 4506.36, ratio: 0.75 });
+assert.equal(channelReturn([{ clicks: 4, adSpend: 9, adSales: 0, breakEvenAcos: 0.3 }]).ratio, null);
 console.log("marketing tests passed");
