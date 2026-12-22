@@ -1,3 +1,4 @@
+import type { ComplianceFinding } from "../listing-compliance/listing-compliance.rules";
 export type ListingDraftType =
   | "TITLE"
   | "BULLETS"
@@ -69,6 +70,7 @@ export type SafeListingOptimizationDraft = {
   confidenceLabel: string;
   riskLevel: string;
   metadata: Record<string, unknown>;
+  checks?: ComplianceFinding[];
   createdAt: string | null;
   updatedAt: string | null;
 };

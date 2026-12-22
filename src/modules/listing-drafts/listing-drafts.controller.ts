@@ -50,10 +50,10 @@ export async function listListingDraftsRoute(req: Request, res: Response): Promi
 }
 
 export async function generateListingDraftsRoute(req: Request, res: Response): Promise<void> {
-  const body = (req.body ?? {}) as { sku?: unknown };
+  const body = (req.body ?? {}) as { sku?: unknown; rewrite?: unknown };
   const sku = typeof body.sku === "string" && body.sku.trim() ? body.sku.trim() : null;
   try {
-    res.json(await generateListingDrafts(sellerIdFromQuery(req), { sku }));
+    res.json(await generateListingDrafts(sellerIdFromQuery(req), { sku, rewrite: body.rewrite === true }));
   } catch (error) {
     sendDraftError(res, error);
   }

@@ -5,7 +5,7 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "build": "tsx scripts/listing-examples.test.ts && tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test:order-profit": "tsx scripts/order-profit.test.ts",
@@ -24,7 +24,8 @@
     "test:money": "tsx scripts/money.test.ts",
     "test:scorecard": "tsx scripts/scorecard.test.ts",
     "test:decide": "tsx scripts/decide.test.ts",
-    "test:unique-returns": "tsx scripts/unique-returns.test.ts"
+    "test:unique-returns": "tsx scripts/unique-returns.test.ts",
+    "test:listing-examples": "tsx scripts/listing-examples.test.ts"
   },
   "keywords": [
     "amazon-sp-api",
