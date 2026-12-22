@@ -4,6 +4,7 @@ import { getCancelRate } from "../money/money.service";
 import { getOrderEconomics } from "../order-economics/order-economics.service";
 import { ASSUMPTIONS, countReturns, decide, Proposal, ReturnRow } from "./decide-math";
 import { getScorecard } from "./scorecard.service";
+import { getWinRates } from "../loop/loop-history";
 
 const WINDOW_DAYS = 30;
 const RETURN_DAYS = 90;
@@ -35,6 +36,7 @@ export async function getDecisions(sellerId: string) {
       shippedOrders.add(`${order.amazonOrderId}|${line.asin}`);
     }
   }
+  const winRates = await getWinRates(sellerId);
   const returned = countReturns((returnsRes.data ?? []) as ReturnRow[], shippedOrders);
 
   const stale = !card.lastVisitDay || card.lastVisitDay < isoDay(STALE_AFTER_DAYS);
@@ -50,7 +52,8 @@ export async function getDecisions(sellerId: string) {
         impressions: p.impressions, clicks: p.clicks, adOrders: p.adOrders, adSpend: p.adSpend, adSales: p.adSales,
         profitBeforeAds: p.profitBeforeAds, breakEvenAcos: p.breakEvenAcos, safeBid: p.safeBid?.bid ?? null, paidPerClick: p.paidPerClick,
         stock: listing && /active/i.test(listing.listing_status ?? "") ? listing.quantity : null,
-        shippedUnits: shipped.get(p.asin) ?? 0, returnedUnits: returned.get(p.asin) ?? 0
+        shippedUnits: shipped.get(p.asin) ?? 0, returnedUnits: returned.get(p.asin) ?? 0,
+        winRates
       });
       if (found.length === 0) noChange += 1;
       for (const proposal of found) proposals.push({ asin: p.asin, sku: p.sku, productName: p.productName, ...proposal });
