@@ -43,6 +43,7 @@ import { liveExecutionRouter } from "./modules/live-execution/live-execution.rou
 import { notificationOutboxRouter } from "./modules/notification-outbox/notification-outbox.routes";
 import { strategyRouter } from "./modules/strategy/strategy.routes";
 import { salesTrafficRouter } from "./modules/sales-traffic/sales-traffic.routes";
+import { scorecardRouter } from "./modules/scorecard/scorecard.routes";
 import { blueprintEnginesRouter } from "./modules/blueprint-engines/blueprint-engines.routes";
 import { playbooksRouter } from "./modules/playbooks/playbooks.routes";
 import { brandHealthRouter } from "./modules/brand-health/brand-health.routes";
@@ -259,6 +260,7 @@ app.use("/api/notification-outbox", notificationOutboxRouter);
 app.use("/api/order-economics", orderEconomicsRouter);
 app.use("/api/money", moneyRouter);
 app.use("/api/sales-traffic", salesTrafficRouter);
+app.use("/api/scorecard", scorecardRouter);
 app.use("/api/blueprint-engines", blueprintEnginesRouter);
 app.use("/api/playbooks", playbooksRouter);
 app.use("/api/brand-health", brandHealthRouter);
