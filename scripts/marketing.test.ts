@@ -37,3 +37,4 @@ const steady = Array.from({ length: 60 }, (_, i) => ({ orderId: String(i), sku: 
 assert.equal(forecastError(steady, today).wape, 0);
 assert.equal(mixDrift(steady, today).psi, 0);
 console.log("records and insights tests passed");
+assert.match(kind("REVIEWS").results({ rating: 3.8, total: 40, low: 6, added: 2 }, today)[1], /under 4/);

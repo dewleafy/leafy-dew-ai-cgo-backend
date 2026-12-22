@@ -36,6 +36,9 @@ export const RECORD_KINDS: Kind[] = [
       const weaker = n(v, "care") < n(v, "quality") ? "Care is the weaker side: test care words (how it is packed, how to look after it)." : n(v, "quality") < n(v, "care") ? "Quality is the weaker side: test proof of quality (size, material, a comparison chart)." : "Quality and care are level.";
       return [share("Promise noticed", n(v, "promise"), read), share("Praise quality", n(v, "quality"), read), share("Praise care", n(v, "care"), read), share("Complaints", n(v, "complaints"), read), weaker];
     } },
+  { key: "REVIEWS", section: "brand", title: "Review health", help: "Once a month, copy the star rating and review counts of a product from its Amazon page.",
+    fields: [text("name", "Product"), month, { ...num("rating", "Average stars"), min: 1, max: 5 }, num("total", "Number of reviews"), num("low", "How many are 1 or 2 stars"), num("added", "New reviews this month")],
+    results: (v) => [share("1 and 2 star reviews", n(v, "low"), n(v, "total")), n(v, "rating") < 4 ? "Rating is under 4: fix the main complaint before spending on ads." : "Rating is 4 or more.", `${n(v, "added")} new reviews this month.`] },
   { key: "LOYALTY", section: "brand", title: "Repeat buying", help: "If Seller Central shows you a repeat purchase rate, type it here once a month.",
     fields: [brand, month, { ...num("repeat", "Buyers who bought again (%)"), max: 95 }, num("earn", "Profit per order before ads (₹)"), num("cost", "Ad cost to get one first order (₹)")],
     results: (v) => {
