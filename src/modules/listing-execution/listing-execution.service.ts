@@ -1,3 +1,4 @@
+import { checkDraftText } from "../listing-compliance/draft-checks";
 import axios from "axios";
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
@@ -273,6 +274,11 @@ export async function executeListingContentAction(input: {
 
   if (!proposedValue) {
     throw new ListingExecutionError(400, "This draft has no proposed text to send.");
+  }
+
+  const failedCheck = checkDraftText({ draftType, text: proposedValue }).find((finding) => finding.severity === "BLOCKER");
+  if (failedCheck || payload.complianceBlocked === true) {
+    throw new ListingExecutionError(400, `This text did not pass the listing checks and was not sent. ${failedCheck?.message ?? "Write a new draft."}`);
   }
 
   const attributeName = ATTRIBUTE_NAME_BY_DRAFT_TYPE[draftType];

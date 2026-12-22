@@ -65,6 +65,8 @@ type ProductContext = {
   listing: AmazonSpListingRow | null;
   // Item Highlights (attribute title_differentiation) already on the Amazon listing, if any.
   existingItemHighlights?: string | null;
+  // Bullet points on the live Amazon listing.
+  liveBullets?: string[];
 };
 
 type DraftCandidate = {
@@ -96,6 +98,10 @@ function arrayText(value: unknown): string[] {
     : [];
 }
 
+function knownFactsFor(row: ListingOptimizationDraftRow): string {
+  return [toJsonObject(row.metadata).knownFacts, row.current_value, row.product_name].filter((value) => typeof value === "string" && value).join("\n");
+}
+
 function toSafeDraft(row: ListingOptimizationDraftRow): SafeListingOptimizationDraft {
   return {
     id: row.id,
@@ -117,6 +123,7 @@ function toSafeDraft(row: ListingOptimizationDraftRow): SafeListingOptimizationD
     confidenceLabel: row.confidence_label,
     riskLevel: row.risk_level,
     metadata: toJsonObject(row.metadata),
+    checks: checkDraftText({ draftType: row.draft_type, text: row.proposed_value, knownFacts: knownFactsFor(row) }),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -125,7 +132,8 @@ function toSafeDraft(row: ListingOptimizationDraftRow): SafeListingOptimizationD
 // Attaches a real product photo URL to each draft (by SKU, falling back to ASIN) so the Listing
 // Drafts page can show what the product actually looks like instead of a generic icon. Built as a
 // single bulk lookup per list call rather than one query per row.
-import { checkListingCompliance, hasComplianceBlocker, summarizeCompliance } from "../listing-compliance/listing-compliance.rules";
+import { hasComplianceBlocker, summarizeCompliance } from "../listing-compliance/listing-compliance.rules";
+import { checkDraftText } from "../listing-compliance/draft-checks";
 
 async function attachProductImages(rows: SafeListingOptimizationDraft[], sellerId: string): Promise<SafeListingOptimizationDraft[]> {
   if (!rows.length) return rows;
@@ -307,11 +315,15 @@ async function buildCandidates(
   product: ProductContext,
   aiState: AiDraftState,
   skipTypes: ReadonlySet<ListingDraftType>,
-  factsHash: string
+  factsHash: string,
+  // New text on request, even when nothing is missing.
+  rewrite = false
 ): Promise<DraftCandidate[]> {
   const candidates: DraftCandidate[] = [];
   const title = cleanText(product.title);
   const features = arrayText(product.passport?.key_features);
+  const liveContext = rewrite ? [title ? `Current title: ${title}` : "", product.liveBullets?.length ? `Current bullet points: ${product.liveBullets.join("; ")}` : ""].filter(Boolean).join("\n") : undefined;
+  const asked = "You asked for new text for this product.";
   const seoKeywords = arrayText(product.passport?.seo_keywords);
   const descriptionInputs = [
     cleanText(product.passport?.package_contents),
@@ -329,8 +341,8 @@ async function buildCandidates(
   let titleForHighlights: string | null = titleAllowsItemHighlights(title) ? title : null;
   let highlightsDependOnTitleDraft = false;
 
-  if (!skipTypes.has("TITLE") && (!title || title.length < 40 || title.length > 75)) {
-    const ai = await draftValueWithAi({ product, draftType: "TITLE", fallback: proposedTitle(product), aiState });
+  if (!skipTypes.has("TITLE") && (rewrite || !title || title.length < 40 || title.length > 75)) {
+    const ai = await draftValueWithAi({ product, draftType: "TITLE", fallback: proposedTitle(product), aiState, extraContext: liveContext });
     if (!titleForHighlights && ai.aiCall && titleAllowsItemHighlights(ai.value)) {
       titleForHighlights = ai.value;
       highlightsDependOnTitleDraft = true;
@@ -339,21 +351,21 @@ async function buildCandidates(
       draftType: "TITLE",
       currentValue: title,
       proposedValue: ai.value,
-      reason: !title ? "Listing title is missing." : title.length < 40 ? "Listing title is short and may miss search context." : "Listing title is over Amazon's 75-character limit (since 27 July 2026).",
+      reason: rewrite ? asked : !title ? "Listing title is missing." : title.length < 40 ? "Listing title is short and may miss search context." : "Listing title is over Amazon's 75-character limit (since 27 July 2026).",
       confidenceLabel: ai.aiCall ? "HIGH" : "MEDIUM",
       riskLevel: "MEDIUM",
       metadata: { currentLength: title?.length ?? 0, aiCall: ai.aiCall, aiBlockedReason: ai.aiBlockedReason }
     });
   }
 
-  if (!skipTypes.has("BULLETS") && (!features.length || features.length < 3)) {
+  if (!skipTypes.has("BULLETS") && (rewrite || features.length < 3)) {
     const fallback = features.length ? features.join("\n") : "Draft benefit-led bullets from Product Passport key features.";
-    const ai = await draftValueWithAi({ product, draftType: "BULLETS", fallback, aiState });
+    const ai = await draftValueWithAi({ product, draftType: "BULLETS", fallback, aiState, extraContext: liveContext });
     candidates.push({
       draftType: "BULLETS",
-      currentValue: features.join("\n") || null,
+      currentValue: (rewrite && product.liveBullets?.length ? product.liveBullets : features).join("\n") || null,
       proposedValue: ai.value,
-      reason: "Product Passport has fewer than three key feature bullets.",
+      reason: rewrite ? asked : "Product Passport has fewer than three key feature bullets.",
       confidenceLabel: ai.aiCall ? "HIGH" : "MEDIUM",
       riskLevel: "MEDIUM",
       metadata: { featureCount: features.length, aiCall: ai.aiCall, aiBlockedReason: ai.aiBlockedReason }
@@ -407,14 +419,14 @@ async function buildCandidates(
     });
   }
 
-  if (!skipTypes.has("DESCRIPTION") && descriptionInputs.length < 2) {
+  if (!skipTypes.has("DESCRIPTION") && (rewrite || descriptionInputs.length < 2)) {
     const fallback = "Draft description from package contents, target customer, use case, and brand positioning after founder review.";
-    const ai = await draftValueWithAi({ product, draftType: "DESCRIPTION", fallback, aiState });
+    const ai = await draftValueWithAi({ product, draftType: "DESCRIPTION", fallback, aiState, extraContext: liveContext });
     candidates.push({
       draftType: "DESCRIPTION",
       currentValue: descriptionInputs.join("\n") || null,
       proposedValue: ai.value,
-      reason: "Description readiness fields are incomplete in Product Passport.",
+      reason: rewrite ? asked : "Description readiness fields are incomplete in Product Passport.",
       confidenceLabel: ai.aiCall ? "HIGH" : "MEDIUM",
       riskLevel: "MEDIUM",
       metadata: { descriptionInputCount: descriptionInputs.length, aiCall: ai.aiCall, aiBlockedReason: ai.aiBlockedReason }
@@ -573,7 +585,7 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
     // Item Highlights already on Amazon (best-effort: a failure here only means we may draft one that exists).
     supabase
       .from("amazon_listing_details")
-      .select("sku, highlights:attributes->title_differentiation")
+      .select("sku, highlights:attributes->title_differentiation, bullets:attributes->bullet_point")
       .eq("seller_id", sellerId)
       .limit(1000)
   ]);
@@ -587,10 +599,13 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
   const passportByAsin = new Map(passports.map((row) => [normalizeKey(row.asin), row]).filter((entry): entry is [string, ProductPassportRow] => Boolean(entry[0])));
   const contexts = new Map<string, ProductContext>();
   const highlightsBySku = new Map<string, string>();
-  for (const row of (highlightsResult.error ? [] : highlightsResult.data ?? []) as unknown as Array<{ sku: string | null; highlights: unknown }>) {
+  const bulletsBySku = new Map<string, string[]>();
+  for (const row of (highlightsResult.error ? [] : highlightsResult.data ?? []) as unknown as Array<{ sku: string | null; highlights: unknown; bullets?: unknown }>) {
     const key = normalizeKey(row.sku);
     const text = readHighlightsValue(row.highlights);
     if (key && text) highlightsBySku.set(key, text);
+    const bullets = Array.isArray(row.bullets) ? arrayText(row.bullets.map((entry) => (entry as { value?: unknown } | null)?.value)) : [];
+    if (key && bullets.length) bulletsBySku.set(key, bullets);
   }
 
   for (const listing of listings) {
@@ -606,7 +621,8 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
       title: cleanText(listing.product_name),
       passport,
       listing,
-      existingItemHighlights: skuKey ? highlightsBySku.get(skuKey) ?? null : null
+      existingItemHighlights: skuKey ? highlightsBySku.get(skuKey) ?? null : null,
+      liveBullets: skuKey ? bulletsBySku.get(skuKey) ?? [] : []
     });
   }
 
@@ -732,7 +748,8 @@ async function createDraft(product: ProductContext, candidate: DraftCandidate): 
         externalExecution: false,
         listingUpdate: false,
         aiCall: false,
-        ...candidate.metadata
+        ...candidate.metadata,
+        knownFacts: [buildProductFactsBlock(product), product.title, ...(product.liveBullets ?? [])].filter(Boolean).join("\n")
       }
     })
     .select("*")
@@ -772,11 +789,7 @@ export async function createActionForListingDraft(draftId: string): Promise<{ ro
     return { row: draft, actionCreated: false, actionId: draft.actionId };
   }
 
-  const complianceFindings = checkListingCompliance({
-    draftType: draft.draftType,
-    text: draft.proposedValue,
-    knownFacts: draft.currentValue
-  });
+  const complianceFindings = draft.checks ?? [];
   const complianceBlocked = hasComplianceBlocker(complianceFindings);
   const complianceNote = summarizeCompliance(complianceFindings);
 
@@ -867,7 +880,7 @@ export async function createActionForListingDraft(draftId: string): Promise<{ ro
   return { row: toSafeDraft(updated), actionCreated: ensured.created, actionId: ensured.row.id };
 }
 
-export async function generateListingDrafts(sellerIdInput: string, options?: { sku?: string | null }): Promise<ListingDraftGenerateResult> {
+export async function generateListingDrafts(sellerIdInput: string, options?: { sku?: string | null; rewrite?: boolean }): Promise<ListingDraftGenerateResult> {
   const sellerId = cleanText(sellerIdInput) ?? "default";
   const skuFilter = normalizeKey(options?.sku ?? null);
   const allProducts = await loadProductContexts(sellerId);
@@ -876,6 +889,8 @@ export async function generateListingDrafts(sellerIdInput: string, options?: { s
   // what makes it reasonable to call this from a single SKU's card -- without this filter, one
   // click would re-scan every product in the account just to get one SKU's draft.
   const products = skuFilter ? allProducts.filter((product) => normalizeKey(product.sku) === skuFilter) : allProducts;
+  // A rewrite is only ever for one chosen product.
+  const rewrite = Boolean(options?.rewrite && skuFilter);
   const rows: SafeListingOptimizationDraft[] = [];
   let skippedCount = 0;
   let actionsCreated = 0;
@@ -926,7 +941,14 @@ export async function generateListingDrafts(sellerIdInput: string, options?: { s
       if (noDataMatches) skipTypes.add(draftType);
     }
 
-    const candidates = await buildCandidates(product, aiState, skipTypes, factsHash);
+    if (rewrite) {
+      for (const draftType of draftTypesToCheck) {
+        if (!["TITLE", "BULLETS", "DESCRIPTION"].includes(draftType)) skipTypes.add(draftType);
+      }
+    }
+    const built = await buildCandidates(product, aiState, skipTypes, factsHash, rewrite);
+    // In a rewrite, save only text the AI really wrote.
+    const candidates = rewrite ? built.filter((candidate) => candidate.metadata.aiCall === true) : built;
     if (!candidates.length) {
       skippedCount += skipTypes.size > 0 ? skipTypes.size : 1;
       continue;
