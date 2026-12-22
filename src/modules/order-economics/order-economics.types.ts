@@ -26,6 +26,8 @@ export type OrderEconomicsFeeBreakdown = {
 // with the sale, because ad spend on a different campaign for the same
 // product on the same day is real cost that contributed to that day's sales
 // even when Amazon's own attribution credits a different campaign.
+export type OrderEconomicsBasis = "ACTUAL" | "ESTIMATE" | "RETURN_IN_PROGRESS";
+
 export type OrderEconomicsLine = {
   amazonOrderId: string;
   orderItemId: string;
@@ -43,6 +45,7 @@ export type OrderEconomicsLine = {
   nonAdCostTotal: number | null;
   feeBreakdownPerUnit: OrderEconomicsFeeBreakdown | null;
   feeBreakdownTotal: OrderEconomicsFeeBreakdown | null;
+  actualBreakdown: Array<{ label: string; amount: number }> | null;
   allocatedAdSpend: number;
   hasAdSpendDataForAsinDate: boolean;
   estimatedProfit: number | null;
@@ -61,6 +64,7 @@ export type OrderEconomicsOrderRow = {
   shipToPostalCode: string | null;
   shipToCountry: string | null;
   isCancelled: boolean;
+  profitBasis: OrderEconomicsBasis;
   lines: OrderEconomicsLine[];
   orderRevenue: number;
   orderNonAdCost: number | null;
@@ -106,6 +110,11 @@ export type OrderEconomicsSummary = {
   needsCostDataOrderCount: number;
   zeroConversionAdSpend: number;
   zeroConversionAsinDateCount: number;
+  unallocatedAdSpend: number;
+  cancellationCharges: number;
+  netProfit: number;
+  actualOrderCount: number;
+  estimatedOrderCount: number;
 };
 
 export type OrderEconomicsResponse = {

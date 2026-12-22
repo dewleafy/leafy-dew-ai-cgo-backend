@@ -44,6 +44,7 @@ import {
   toIntegerOrNull,
   toNumberOrNull
 } from "./amazon-sp-utils";
+import { pickTrafficDaysToRequest } from "../sales-traffic/traffic-days";
 
 const LISTINGS_REPORT_TYPE = "GET_MERCHANT_LISTINGS_ALL_DATA";
 const SALES_TRAFFIC_REPORT_TYPE = "GET_SALES_AND_TRAFFIC_REPORT";
@@ -3285,30 +3286,33 @@ export async function createDailyAmazonSpSyncJobs(sellerIdInput: string) {
 
   // Sales & Traffic (sessions, page views, buy-box %, conversion per ASIN). Needs the Brand/Analytics
   // SP-API role, so a refusal here must never break the listings and orders sync above.
-  // One report per calendar day so every row is a true per-day, per-ASIN figure. Each sync requests
-  // yesterday plus a few missing earlier days (up to 14 back), so history fills in gradually.
+  // One report per calendar day so every row is a true per-day, per-ASIN figure. Amazon sends sales
+  // before visitor counts, so recent days are asked for again (see traffic-days.ts).
   let salesTrafficCreated = false;
   try {
     const day = (d: Date) => d.toISOString().slice(0, 10);
     const wanted: string[] = [];
     for (let back = 1; back <= 14; back += 1) wanted.push(day(new Date(Date.now() - back * 24 * 60 * 60 * 1000)));
-    const { data: haveRows } = await supabase
+    const { data: haveRows, error: haveError } = await supabase
       .from("amazon_sp_sales_traffic")
-      .select("snapshot_date")
+      .select("snapshot_date, sessions")
       .eq("seller_id", sellerId)
-      .in("snapshot_date", wanted);
-    const { data: openJobs } = await supabase
+      .in("snapshot_date", wanted)
+      .limit(10000);
+    const { data: jobs, error: jobsError } = await supabase
       .from("amazon_sp_report_jobs")
-      .select("data_end_time, status")
+      .select("data_end_time, status, created_at")
       .eq("seller_id", sellerId)
       .eq("job_type", "SALES_TRAFFIC_IMPORT")
       .in("status", ["PROCESSING", "DONE"])
-      .gte("created_at", new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString());
-    const covered = new Set<string>([
-      ...(haveRows ?? []).map((r) => String((r as { snapshot_date: string }).snapshot_date)),
-      ...(openJobs ?? []).map((r) => String((r as { data_end_time: string | null }).data_end_time ?? "").slice(0, 10))
-    ]);
-    const missing = wanted.filter((d) => !covered.has(d)).slice(0, 4);
+      .gte("data_end_time", `${wanted[wanted.length - 1]}T00:00:00Z`);
+    if (haveError || jobsError) throw new Error("Could not read what visitor data is already saved.");
+    const missing = pickTrafficDaysToRequest({
+      wanted,
+      rows: (haveRows ?? []) as Array<{ snapshot_date: string; sessions: number | null }>,
+      jobs: (jobs ?? []) as Array<{ data_end_time: string | null; created_at: string | null }>,
+      nowMs: Date.now()
+    });
     for (const targetDay of missing) {
       const trafficResponse = await amazonSpPost<AmazonSpReportResponse>({
         path: "/reports/2021-06-30/reports",

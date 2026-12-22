@@ -1443,22 +1443,32 @@ export async function listAdvertisedProductMetricsForDateRange(input: {
   startDate: string;
   endDate: string;
 }): Promise<SafeAmazonAdsAdvertisedProductDailyMetric[]> {
-  const { data, error } = await supabase
-    .from("amazon_ads_advertised_product_daily_metrics")
-    .select(
-      "campaign_id, campaign_name, ad_group_id, ad_group_name, ad_id, advertised_asin, advertised_sku, report_date, impressions, clicks, cost, sales, orders, acos, roas, cpc, ctr, conversion_rate, last_synced_at"
-    )
-    .eq("seller_id", input.sellerId)
-    .gte("report_date", input.startDate)
-    .lte("report_date", input.endDate)
-    .order("report_date", { ascending: true });
+  const PAGE = 1000;
+  const all: AdvertisedProductMetricRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("amazon_ads_advertised_product_daily_metrics")
+      .select(
+        "campaign_id, campaign_name, ad_group_id, ad_group_name, ad_id, advertised_asin, advertised_sku, report_date, impressions, clicks, cost, sales, orders, acos, roas, cpc, ctr, conversion_rate, last_synced_at"
+      )
+      .eq("seller_id", input.sellerId)
+      .gte("report_date", input.startDate)
+      .lte("report_date", input.endDate)
+      .order("report_date", { ascending: true })
+      .order("ad_id", { ascending: true })
+      .range(from, from + PAGE - 1);
 
-  if (error) {
-    logSafeAmazonAdsSupabaseError("Could not load Amazon Ads advertised product metrics for date range.", error);
-    throw new Error("Could not load Amazon Ads advertised product metrics for date range.");
+    if (error) {
+      logSafeAmazonAdsSupabaseError("Could not load Amazon Ads advertised product metrics for date range.", error);
+      throw new Error("Could not load Amazon Ads advertised product metrics for date range.");
+    }
+
+    const rows = (data ?? []) as AdvertisedProductMetricRow[];
+    all.push(...rows);
+    if (rows.length < PAGE) break;
   }
 
-  return ((data ?? []) as AdvertisedProductMetricRow[]).map(toSafeAdvertisedProductMetric);
+  return all.map(toSafeAdvertisedProductMetric);
 }
 
 // The earliest date this seller has any real per-ASIN ad spend data at all.
