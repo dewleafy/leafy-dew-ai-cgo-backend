@@ -15,8 +15,8 @@ import {
   SafeExperimentRow
 } from "./experiments.types";
 
-// Marketing ideas are stored in the same table but are not experiments.
-const NOT_IDEAS = "engine_key.is.null,engine_key.neq.P5_IDEA";
+// Marketing ideas and records are stored in the same table but are not experiments.
+const NOT_IDEAS = "engine_key.is.null,engine_key.not.in.(P5_IDEA,P5_REC)";
 
 export const EXPERIMENT_TYPES: ExperimentType[] = [
   "PPC_BID_TEST",

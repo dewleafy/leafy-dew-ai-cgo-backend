@@ -18,7 +18,11 @@ export class MarketingError extends Error {
 const indiaDay = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-type IdeaData = { detail: string; owner: string; budget: number; scores: Scores; economics: Economics | null; decision: Decision | null; decidedOn: string | null };
+const STAGES = ["IDEA", "TEST", "LAUNCH"] as const;
+// Our own allowance on top of the budget when asking for money.
+const CONTINGENCY = 0.2;
+
+type IdeaData = { stage?: (typeof STAGES)[number]; detail: string; owner: string; budget: number; scores: Scores; economics: Economics | null; decision: Decision | null; decidedOn: string | null };
 type IdeaRow = { id: string; name: string | null; status: string; end_date: string | null; created_at: string; before_metrics: IdeaData };
 
 function toIdea(row: IdeaRow) {
@@ -26,6 +30,7 @@ function toIdea(row: IdeaRow) {
   const stopped = data.decision === "STOP";
   return {
     id: row.id, title: row.name ?? "Idea", ...data, dueDate: row.end_date, createdOn: indiaDay(new Date(row.created_at)),
+    stage: data.stage ?? "IDEA", ask: Math.round(data.budget * (1 + CONTINGENCY)),
     score: ideaScore(data.scores), unit: data.economics ? unitEconomics(data.economics) : null,
     open: !stopped, due: !stopped && Boolean(row.end_date && row.end_date <= indiaDay())
   };
@@ -94,7 +99,10 @@ export async function decideIdea(sellerId: string, id: string, body: Record<stri
   const { data: row, error } = await supabase.from("experiments").select("before_metrics").eq("seller_id", sellerId).eq("engine_key", IDEA).eq("id", id).maybeSingle();
   if (error) throw new Error("Could not load the idea.");
   if (!row) throw new MarketingError(404, "Idea not found.");
-  const data: IdeaData = { ...(row.before_metrics as IdeaData), owner, budget: amount(body.budget), decision, decidedOn: indiaDay() };
+  const before = row.before_metrics as IdeaData;
+  // Scale moves the idea to its next gate.
+  const stage = decision === "SCALE" ? STAGES[Math.min(STAGES.indexOf(before.stage ?? "IDEA") + 1, STAGES.length - 1)] : before.stage ?? "IDEA";
+  const data: IdeaData = { ...before, stage, owner, budget: amount(body.budget), decision, decidedOn: indiaDay() };
   const update = await supabase.from("experiments").update({ before_metrics: data, end_date: dueDate, status: decision === "STOP" ? "CANCELLED" : "PLANNED", updated_at: new Date().toISOString() }).eq("id", id);
   if (update.error) throw new Error("Could not save the decision.");
   const event = await supabase.from("experiment_events").insert({ seller_id: sellerId, experiment_id: id, event_type: "DECIDED", actor: "founder", note: clean(body.note, 500) || null, metadata: { decision, owner, budget: data.budget, dueDate }, metrics_snapshot: {} });
