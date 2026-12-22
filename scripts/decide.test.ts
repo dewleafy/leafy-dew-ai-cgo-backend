@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { decide, DecideInput, visitsNeeded } from "../src/modules/scorecard/decide-math";
+import { countReturns, decide, DecideInput, visitsNeeded } from "../src/modules/scorecard/decide-math";
 
 // Plan document examples: 1% to 2% needs about 2,300 visits a side; 1% to 3% about 760.
 assert.equal(visitsNeeded(0.01, 0.02), 2313);
@@ -13,9 +13,11 @@ assert.deepEqual(kinds({ stock: 0 }), ["STOCK"]);
 assert.deepEqual(kinds({ stock: 3 }), ["STOCK"]);
 assert.deepEqual(kinds({ profitBeforeAds: null }), ["COST"]);
 assert.deepEqual(kinds({ profitBeforeAds: -5 }), ["PRICE"]);
-assert.deepEqual(kinds({ returnedUnits: 4 }), ["RETURNS", "ADS_LOSING"]);
+assert.deepEqual(kinds({ returnedUnits: 4 }), ["RETURNS", "NOT_BOUGHT", "ADS_LOSING"]);
 assert.deepEqual(kinds({ clicks: 100, adOrders: 0, adSales: 0, adSpend: 0, paidPerClick: null, safeBid: null }), ["NOT_CLICKED"]);
 assert.deepEqual(kinds({ visits: 20, units: 0, impressions: 200, clicks: 3, adSpend: 5, safeBid: null }), ["NOT_SEEN"]);
 // A large bid gap is closed by at most 30% at a time.
 assert.match(decide({ ...base, safeBid: 0.5 })[1].action, /₹2\.21 to ₹1\.55/);
+const row = { asin: "A", amazon_order_id: "1", quantity: 1 };
+assert.equal(countReturns([row, row, row, { ...row, amazon_order_id: "old" }], new Set(["1|A"])).get("A"), 1);
 console.log("decide tests passed");

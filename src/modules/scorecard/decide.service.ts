@@ -2,7 +2,7 @@ import { supabase } from "../../db/supabase";
 import { FORMULA_REGISTRY } from "../formulas/formula-registry";
 import { getCancelRate } from "../money/money.service";
 import { getOrderEconomics } from "../order-economics/order-economics.service";
-import { ASSUMPTIONS, decide, Proposal } from "./decide-math";
+import { ASSUMPTIONS, countReturns, decide, Proposal, ReturnRow } from "./decide-math";
 import { getScorecard } from "./scorecard.service";
 
 const WINDOW_DAYS = 30;
@@ -19,21 +19,23 @@ export async function getDecisions(sellerId: string) {
     getScorecard(sellerId, WINDOW_DAYS),
     getCancelRate(sellerId, WINDOW_DAYS),
     supabase.from("amazon_sp_listings").select("sku, asin, quantity, listing_status").eq("seller_id", sellerId).limit(5000),
-    supabase.from("amazon_sp_returns").select("asin, quantity").eq("seller_id", sellerId).gte("return_date", isoDay(RETURN_DAYS)).limit(5000),
+    supabase.from("amazon_sp_returns").select("asin, quantity, amazon_order_id").eq("seller_id", sellerId).gte("return_date", isoDay(RETURN_DAYS)).limit(5000),
     getOrderEconomics({ sellerId, startDate: isoDay(RETURN_DAYS), endDate: isoDay(0) })
   ]);
   if (listingsRes.error || returnsRes.error) throw new Error("Could not load stock and returns.");
 
   const listings = (listingsRes.data ?? []) as Array<{ sku: string; asin: string | null; quantity: number | null; listing_status: string | null }>;
-  const returned = new Map<string, number>();
-  for (const r of (returnsRes.data ?? []) as Array<{ asin: string | null; quantity: number | null }>) {
-    if (r.asin) returned.set(r.asin, (returned.get(r.asin) ?? 0) + (r.quantity || 1));
-  }
   const shipped = new Map<string, number>();
+  const shippedOrders = new Set<string>();
   for (const order of orders.orders) {
     if (order.isCancelled) continue;
-    for (const line of order.lines) if (line.asin) shipped.set(line.asin, (shipped.get(line.asin) ?? 0) + line.quantityOrdered);
+    for (const line of order.lines) {
+      if (!line.asin) continue;
+      shipped.set(line.asin, (shipped.get(line.asin) ?? 0) + line.quantityOrdered);
+      shippedOrders.add(`${order.amazonOrderId}|${line.asin}`);
+    }
   }
+  const returned = countReturns((returnsRes.data ?? []) as ReturnRow[], shippedOrders);
 
   const stale = !card.lastVisitDay || card.lastVisitDay < isoDay(STALE_AFTER_DAYS);
   const proposals: ProductDecision[] = [];
