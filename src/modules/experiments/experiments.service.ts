@@ -15,6 +15,9 @@ import {
   SafeExperimentRow
 } from "./experiments.types";
 
+// Marketing ideas are stored in the same table but are not experiments.
+const NOT_IDEAS = "engine_key.is.null,engine_key.neq.P5_IDEA";
+
 export const EXPERIMENT_TYPES: ExperimentType[] = [
   "PPC_BID_TEST",
   "PPC_KEYWORD_TEST",
@@ -226,6 +229,7 @@ export async function listExperiments(input: {
     .from("experiments")
     .select("*")
     .eq("seller_id", cleanText(input.sellerId) ?? "default")
+    .or(NOT_IDEAS)
     .order("created_at", { ascending: false })
     .limit(limit);
 
@@ -433,7 +437,7 @@ export async function cancelExperiment(input: { id: string; learningNote?: strin
 }
 
 async function countExperiments(input: { sellerId: string; statuses?: string[] }): Promise<number> {
-  let query = supabase.from("experiments").select("id", { count: "exact", head: true }).eq("seller_id", input.sellerId);
+  let query = supabase.from("experiments").select("id", { count: "exact", head: true }).eq("seller_id", input.sellerId).or(NOT_IDEAS);
   if (input.statuses?.length === 1) query = query.eq("status", input.statuses[0]);
   if (input.statuses && input.statuses.length > 1) query = query.in("status", input.statuses);
   const { count, error } = await query;

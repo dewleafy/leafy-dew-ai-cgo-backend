@@ -10,6 +10,9 @@ export const FORMULA_REGISTRY = {
   F17: { name: "Is it worth doing", formula: "Expected value = chance of success × gain − cost; chance = (wins + 1) / (tests + 2)" },
   F7: { name: "Return rate", formula: "Returned units / shipped units" },
   F10: { name: "Stock days", formula: "Stock in hand / units sold per day" },
+  F26: { name: "Channel return", formula: "Ad sales × break-even ACoS / ad spend; under 1 loses money" },
+  F37: { name: "Idea score", formula: "0.35 × demand + 0.35 × profit + 0.15 × brand fit + 0.15 × ease, each 1 to 5" },
+  F38: { name: "Unit economics", formula: "Per unit = price − landed cost − fees − returns cost; break-even units = investment / per unit" },
   BID: { name: "Safe bid", formula: "Share of ad clicks that buy x profit before ads per order" }
 } as const;
 
