@@ -1,3 +1,4 @@
+import { RETURN_KEY_COLUMNS, uniqueReturns } from "../returns/unique-returns";
 import { supabase } from "../../db/supabase";
 import { getSalesTrafficSummary } from "../sales-traffic/sales-traffic.service";
 import { evaluatePlaybooks, PlaybookHit } from "./playbooks.rules";
@@ -12,7 +13,7 @@ export async function getWeeklyPlaybooks(sellerId: string) {
   const [ads, econ, returns, traffic] = await Promise.all([
     supabase.from("amazon_ads_advertised_product_daily_metrics").select("advertised_asin, advertised_sku, impressions, clicks, cost, sales, orders").eq("seller_id", sellerId).gte("report_date", daysAgo(7)).limit(5000),
     supabase.from("amazon_product_economics").select("asin, sku, product_name, break_even_acos").eq("seller_id", sellerId).not("asin", "is", null).limit(1000),
-    supabase.from("amazon_sp_returns").select("asin, reason, quantity").eq("seller_id", sellerId).gte("return_date", daysAgo(30)).limit(5000),
+    supabase.from("amazon_sp_returns").select(`asin, reason, ${RETURN_KEY_COLUMNS}`).eq("seller_id", sellerId).gte("return_date", daysAgo(30)).limit(5000),
     getSalesTrafficSummary(sellerId, 7).catch(() => null)
   ]);
   if (ads.error) throw new Error(ads.error.message);
@@ -28,7 +29,7 @@ export async function getWeeklyPlaybooks(sellerId: string) {
     adAgg.set(k, a);
   }
   const retAgg = new Map<string, { count: number; reasons: Map<string, number> }>();
-  for (const r of returns.data ?? []) {
+  for (const r of uniqueReturns((returns.data ?? []) as unknown as Array<{ asin: string | null; reason: string | null; quantity: number | null }>)) {
     const k = r.asin as string | null;
     if (!k) continue;
     const x = retAgg.get(k) ?? { count: 0, reasons: new Map() };

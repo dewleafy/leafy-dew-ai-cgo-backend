@@ -1,3 +1,4 @@
+import { RETURN_KEY_COLUMNS, StoredReturn, uniqueReturns } from "../returns/unique-returns";
 import { supabase } from "../../db/supabase";
 import { ensureActionLedgerAction } from "../action-ledger/action-ledger.service";
 import { MoneyBrandFilter, MoneyProductRow, MoneyRupeeSplit, MoneySummaryResponse, MoneyTotals } from "./money.types";
@@ -486,9 +487,9 @@ export function summariseReturns(rows: ReturnRow[]): ReturnsByReason {
 
 export async function getReturnsByReason(sellerId: string, days = 90, brand: MoneyBrandFilter = "BOTH"): Promise<ReturnsByReason & { days: number }> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-  const { data, error } = await supabase.from("amazon_sp_returns").select("sku, product_name, reason, quantity").eq("seller_id", sellerId).gte("return_date", since);
+  const { data, error } = await supabase.from("amazon_sp_returns").select(`product_name, reason, ${RETURN_KEY_COLUMNS}`).eq("seller_id", sellerId).gte("return_date", since);
   if (error) throw new Error("Could not load returns.");
-  const rows = ((data ?? []) as ReturnRow[]).filter((r) => brandMatches(brand, r.sku, r.product_name));
+  const rows = uniqueReturns((data ?? []) as unknown as Array<ReturnRow & StoredReturn>).filter((r) => brandMatches(brand, r.sku, r.product_name));
   return { days, ...summariseReturns(rows) };
 }
 
@@ -860,7 +861,7 @@ export async function getWeeklyComparison(sellerId: string): Promise<{ thisWeek:
 
   const [{ data: orders, error: oe }, { data: returns, error: re }, ads] = await Promise.all([
     supabase.from("amazon_sp_orders").select("order_status, order_total_amount, purchase_date").eq("seller_id", sellerId).gte("purchase_date", `${lastWeek.from}T00:00:00Z`).lte("purchase_date", `${thisWeek.to}T23:59:59Z`),
-    supabase.from("amazon_sp_returns").select("quantity, return_date").eq("seller_id", sellerId).gte("return_date", `${lastWeek.from}T00:00:00Z`).lte("return_date", `${thisWeek.to}T23:59:59Z`),
+    supabase.from("amazon_sp_returns").select(RETURN_KEY_COLUMNS).eq("seller_id", sellerId).gte("return_date", `${lastWeek.from}T00:00:00Z`).lte("return_date", `${thisWeek.to}T23:59:59Z`),
     getAdsSummary(sellerId, 16)
   ]);
   if (oe || re) throw new Error("Could not load the weekly comparison.");
@@ -877,7 +878,7 @@ export async function getWeeklyComparison(sellerId: string): Promise<{ thisWeek:
     w.orders += 1;
     w.sales += num(o.order_total_amount);
   }
-  for (const r of (returns ?? []) as Array<{ quantity: number | null; return_date: string }>) {
+  for (const r of uniqueReturns((returns ?? []) as unknown as Array<{ quantity: number | null; return_date: string } & StoredReturn>)) {
     const w = pick(String(r.return_date).slice(0, 10));
     if (w) w.returns += r.quantity && r.quantity > 0 ? r.quantity : 1;
   }

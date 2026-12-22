@@ -23,7 +23,8 @@
     "test:listing-details": "tsx scripts/listing-details.test.ts",
     "test:money": "tsx scripts/money.test.ts",
     "test:scorecard": "tsx scripts/scorecard.test.ts",
-    "test:decide": "tsx scripts/decide.test.ts"
+    "test:decide": "tsx scripts/decide.test.ts",
+    "test:unique-returns": "tsx scripts/unique-returns.test.ts"
   },
   "keywords": [
     "amazon-sp-api",
