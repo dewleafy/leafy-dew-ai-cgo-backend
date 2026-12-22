@@ -149,10 +149,11 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
 
     let verdict: ScorecardProduct["verdict"] = "OK";
     let nextStep = "No change needed now.";
-    if (profitBeforeAds === null) {
+    // Cost is only urgent for a product that sells or is being advertised.
+    if (profitBeforeAds === null && (b.spend > 0 || b.allSales > 0)) {
       verdict = "NEEDS_COST";
       nextStep = "Add the product cost.";
-    } else if (profitBeforeAds <= 0) {
+    } else if (profitBeforeAds !== null && profitBeforeAds <= 0) {
       verdict = "LOSES_BEFORE_ADS";
       nextStep = "Check price and costs before spending on ads.";
     } else if (adsLosing) {
