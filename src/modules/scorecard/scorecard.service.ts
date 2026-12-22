@@ -14,6 +14,8 @@ export type ScorecardProduct = {
   productName: string | null;
   visits: number;
   units: number;
+  // Every unit sold in the window, including days with no visit count.
+  allUnits: number;
   salesRate: Rate | null;
   impressions: number;
   clicks: number;
@@ -75,12 +77,12 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
   // Sales arrive before visit counts, so a day with no visits is left out of the sales rate.
   const daysWithVisits = new Set(traffic.filter((r) => num(r.sessions) > 0).map((r) => r.snapshot_date));
 
-  type Bucket = { sku: string | null; name: string | null; visits: number; units: number; allSales: number; impressions: number; clicks: number; adOrders: number; spend: number; adSales: number; settledUnits: number; settledProfit: number; paidUnits: number; paidRevenue: number };
+  type Bucket = { sku: string | null; name: string | null; visits: number; units: number; allUnits: number; allSales: number; impressions: number; clicks: number; adOrders: number; spend: number; adSales: number; settledUnits: number; settledProfit: number; paidUnits: number; paidRevenue: number };
   const buckets = new Map<string, Bucket>();
   const bucket = (asin: string): Bucket => {
     let b = buckets.get(asin);
     if (!b) {
-      b = { sku: null, name: null, visits: 0, units: 0, allSales: 0, impressions: 0, clicks: 0, adOrders: 0, spend: 0, adSales: 0, settledUnits: 0, settledProfit: 0, paidUnits: 0, paidRevenue: 0 };
+      b = { sku: null, name: null, visits: 0, units: 0, allUnits: 0, allSales: 0, impressions: 0, clicks: 0, adOrders: 0, spend: 0, adSales: 0, settledUnits: 0, settledProfit: 0, paidUnits: 0, paidRevenue: 0 };
       buckets.set(asin, b);
     }
     return b;
@@ -91,6 +93,7 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
     const b = bucket(r.child_asin);
     b.sku = r.sku ?? b.sku;
     b.allSales += num(r.ordered_sales);
+    b.allUnits += num(r.units_ordered);
     if (daysWithVisits.has(r.snapshot_date)) {
       b.visits += num(r.sessions);
       b.units += num(r.units_ordered);
@@ -169,7 +172,7 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
 
     products.push({
       asin, sku: b.sku, productName: b.name ?? eco?.productName ?? null,
-      visits: b.visits, units: b.units, salesRate,
+      visits: b.visits, units: b.units, allUnits: b.allUnits, salesRate,
       impressions: b.impressions, clicks: b.clicks, adOrders: b.adOrders, clickRate: wilson(Math.min(b.clicks, b.impressions), b.impressions),
       adSpend: r2(b.spend), adSales: r2(b.adSales), allSales: r2(b.allSales),
       acos, roas: ratio(b.adSales, b.spend), tacos: ratio(b.spend, b.allSales),
@@ -187,6 +190,8 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
 
   return {
     days,
+    daysWithVisits: daysWithVisits.size,
+    lastVisitDay: [...daysWithVisits].sort().pop() ?? null,
     summary: {
       yesterday,
       orders: yesterdayOrders.filter((o) => !o.isCancelled).length,
