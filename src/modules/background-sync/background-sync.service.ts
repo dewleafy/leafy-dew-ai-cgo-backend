@@ -1,3 +1,4 @@
+import { runLoopCheck } from "../loop/loop.service";
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
 import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpOrderReport, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
@@ -569,6 +570,16 @@ async function runScheduledSalesRecovery(sellerId: string): Promise<string> {
   }
 }
 
+async function runScheduledLoopCheck(sellerId: string): Promise<string> {
+  try {
+    return await runLoopCheck(sellerId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    logger.warn("Scheduled loop check failed.", { message });
+    return `Loop check skipped this tick (${message}).`;
+  }
+}
+
 async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Promise<void> {
   if (isRunning) {
     logger.info("Background Amazon sync already running, skipping this tick.");
@@ -588,8 +599,9 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const returnsSummary = await runScheduledReturnsSync(sellerId);
     const ordersSummary = await runScheduledOrdersSync(sellerId);
     const recoverySummary = await runScheduledSalesRecovery(sellerId);
+    const loopSummary = await runScheduledLoopCheck(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";

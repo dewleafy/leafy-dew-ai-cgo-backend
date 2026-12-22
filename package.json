@@ -25,7 +25,8 @@
     "test:scorecard": "tsx scripts/scorecard.test.ts",
     "test:decide": "tsx scripts/decide.test.ts",
     "test:unique-returns": "tsx scripts/unique-returns.test.ts",
-    "test:listing-examples": "tsx scripts/listing-examples.test.ts"
+    "test:listing-examples": "tsx scripts/listing-examples.test.ts",
+    "test:loop": "tsx scripts/loop.test.ts"
   },
   "keywords": [
     "amazon-sp-api",

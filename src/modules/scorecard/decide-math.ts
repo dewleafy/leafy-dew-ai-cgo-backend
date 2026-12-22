@@ -36,6 +36,8 @@ export type DecideInput = {
   stock: number | null;
   shippedUnits: number;
   returnedUnits: number;
+  // Win rate of finished changes, by kind.
+  winRates?: Record<string, number>;
 };
 
 export type Proposal = {
@@ -66,7 +68,7 @@ function task(kind: Proposal["kind"], problem: string, evidence: string, action:
   return { kind, problem, evidence, action, passMark, needed: null, days: null, cost: "No extra ad money", gainPerMonth: null, expectedValue: null, formulas };
 }
 
-function pageTest(kind: "NOT_CLICKED" | "NOT_BOUGHT", p0: number, p1: number, perDay: number, gainPerMonth: number, adSpendPerDay: number): Omit<Proposal, "problem" | "evidence" | "action"> {
+function pageTest(kind: "NOT_CLICKED" | "NOT_BOUGHT", p0: number, p1: number, perDay: number, gainPerMonth: number, adSpendPerDay: number, chance: number): Omit<Proposal, "problem" | "evidence" | "action"> {
   const unit = kind === "NOT_BOUGHT" ? "visits" as const : "ad views" as const;
   const rateName = kind === "NOT_BOUGHT" ? "sales rate" : "click rate";
   const count = visitsNeeded(p0, p1) as number;
@@ -82,7 +84,7 @@ function pageTest(kind: "NOT_CLICKED" | "NOT_BOUGHT", p0: number, p1: number, pe
     days,
     cost: adSpendPerDay > 0 && days !== null ? `Making the change yourself is free; ads run as now (about ${rs(adSpendPerDay * days)} over the test)` : "Making the change yourself is free",
     gainPerMonth: r2(gainPerMonth),
-    expectedValue: r2(ASSUMPTIONS.chanceOfSuccess * gainPerMonth),
+    expectedValue: r2(chance * gainPerMonth),
     formulas: ["F14", "F17"]
   };
 }
@@ -109,6 +111,7 @@ export function countReturns(rows: ReturnRow[], shippedOrders: Set<string>): Map
 // One product's next steps. An empty list means: decide nothing now.
 export function decide(i: DecideInput): Proposal[] {
   const a = ASSUMPTIONS;
+  const chance = (kind: string) => i.winRates?.[kind] ?? a.chanceOfSuccess;
   const unitsPerDay = i.allUnits / i.days;
   const selling = i.adSpend > 0 || i.allUnits > 0;
 
@@ -145,7 +148,7 @@ export function decide(i: DecideInput): Proposal[] {
     const extraClicks = (p1 - clickRate.rate) * i.impressions * perMonth;
     const gain = Math.max(extraClicks * (salesPerClick * i.profitBeforeAds - (i.paidPerClick ?? 0)), 0);
     out.push({
-      ...pageTest("NOT_CLICKED", clickRate.rate, p1, i.impressions / i.days, gain, adSpendPerDay),
+      ...pageTest("NOT_CLICKED", clickRate.rate, p1, i.impressions / i.days, gain, adSpendPerDay, chance("NOT_CLICKED")),
       problem: "Seen but not clicked",
       evidence: `${i.clicks} clicks from ${i.impressions.toLocaleString("en-IN")} ad views, ${pct(clickRate.rate)}`,
       action: "Change one thing: the main photo (then title, then price shown)."
@@ -154,7 +157,7 @@ export function decide(i: DecideInput): Proposal[] {
     const p1 = Math.max(salesRate.rate * 2, a.targetSalesRate);
     const visitsPerDay = i.visits / i.daysWithVisits;
     out.push({
-      ...pageTest("NOT_BOUGHT", salesRate.rate, p1, visitsPerDay, (p1 - salesRate.rate) * visitsPerDay * 30 * i.profitBeforeAds, adSpendPerDay),
+      ...pageTest("NOT_BOUGHT", salesRate.rate, p1, visitsPerDay, (p1 - salesRate.rate) * visitsPerDay * 30 * i.profitBeforeAds, adSpendPerDay, chance("NOT_BOUGHT")),
       problem: "Visitors do not buy",
       evidence: `${i.units} units from ${i.visits} visits, ${pct(salesRate.rate)}`,
       action: "Change one thing: images (main photo, size and contents), then details, proof, delivery or price."
@@ -176,7 +179,7 @@ export function decide(i: DecideInput): Proposal[] {
       days: Math.max(Math.ceil(MIN_CLICKS_TO_JUDGE / (i.clicks / i.days)), a.minTestDays),
       cost: "No extra money; sales from ads may fall",
       gainPerMonth: r2(loss),
-      expectedValue: r2(a.chanceOfSuccess * loss)
+      expectedValue: r2(chance("ADS_LOSING") * loss)
     });
   }
   return out;
