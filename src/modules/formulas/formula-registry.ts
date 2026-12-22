@@ -13,6 +13,11 @@ export const FORMULA_REGISTRY = {
   F26: { name: "Channel return", formula: "Ad sales × break-even ACoS / ad spend; under 1 loses money" },
   F37: { name: "Idea score", formula: "0.35 × demand + 0.35 × profit + 0.15 × brand fit + 0.15 × ease, each 1 to 5" },
   F38: { name: "Unit economics", formula: "Per unit = price − landed cost − fees − returns cost; break-even units = investment / per unit" },
+  F8: { name: "Price response", formula: "Change in units % / change in price %" },
+  F19: { name: "Forecast error", formula: "Sum of |actual − forecast| / sum of actual; forecast = average of the 4 weeks before" },
+  F21: { name: "Product mix shift", formula: "Sum of (new share − old share) × ln(new share / old share)" },
+  F29: { name: "Net value of AI", formula: "Benefit − tool cost − review cost − error cost" },
+  F39: { name: "Decision speed and follow-through", formula: "Days to decide; share done as planned; share reversed" },
   BID: { name: "Safe bid", formula: "Share of ad clicks that buy x profit before ads per order" }
 } as const;
 
