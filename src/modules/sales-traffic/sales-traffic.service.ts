@@ -24,6 +24,8 @@ export type SalesTrafficSummary = {
   days: number;
   hasData: boolean;
   lastSnapshotDate: string | null;
+  // Days in the window for which Amazon has not sent visitor counts. They are left out of the figures.
+  missingTrafficDays: string[];
   totals: { sessions: number; pageViews: number; unitsOrdered: number; orderedSales: number; conversionPct: number | null };
   products: SalesTrafficRow[];
 };
@@ -53,15 +55,31 @@ export async function getSalesTrafficSummary(sellerId: string, daysInput = 14): 
   const since = new Date(Date.now() - days * 2 * 86400000).toISOString().slice(0, 10);
   const splitDate = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 
-  const { data, error } = await supabase
-    .from("amazon_sp_sales_traffic")
-    .select("snapshot_date, child_asin, sku, sessions, page_views, buy_box_percentage, units_ordered, ordered_sales")
-    .eq("seller_id", sellerId)
-    .gte("snapshot_date", since)
-    .limit(20000);
-  if (error) throw new Error(error.message);
+  // Read in pages: the database returns at most 1000 rows at a time.
+  const data: RawRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    const page = await supabase
+      .from("amazon_sp_sales_traffic")
+      .select("snapshot_date, child_asin, sku, sessions, page_views, buy_box_percentage, units_ordered, ordered_sales")
+      .eq("seller_id", sellerId)
+      .gte("snapshot_date", since)
+      .order("snapshot_date", { ascending: true })
+      .order("child_asin", { ascending: true })
+      .range(from, from + 999);
+    if (page.error) throw new Error(page.error.message);
+    data.push(...((page.data ?? []) as RawRow[]));
+    if ((page.data ?? []).length < 1000) break;
+  }
 
-  const rows = (data ?? []) as RawRow[];
+  const allRows = data;
+  // A day with no visits at all has not been fully reported yet: counting its sales would inflate conversion.
+  const daysWithVisits = new Set(allRows.filter((r) => num(r.sessions) > 0).map((r) => r.snapshot_date));
+  const rows = allRows.filter((r) => daysWithVisits.has(r.snapshot_date));
+  const missingTrafficDays: string[] = [];
+  for (let back = days; back >= 2; back -= 1) {
+    const day = new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
+    if (!daysWithVisits.has(day)) missingTrafficDays.push(day);
+  }
 
   // Ad spend and ad-attributed sales for the same window, per ASIN.
   const adByAsin = new Map<string, { spend: number; sales: number }>();
@@ -128,6 +146,7 @@ export async function getSalesTrafficSummary(sellerId: string, daysInput = 14): 
     days,
     hasData: rows.length > 0,
     lastSnapshotDate: lastDate,
+    missingTrafficDays,
     totals: {
       sessions: tSessions,
       pageViews: products.reduce((a, p) => a + p.pageViews, 0),

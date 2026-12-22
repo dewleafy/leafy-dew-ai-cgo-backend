@@ -6,6 +6,7 @@ import { listProductEconomics } from "../product-economics/product-economics.ser
 import { SafeProductEconomicsRow } from "../product-economics/product-economics.types";
 import { getEarliestAdvertisedProductMetricDate, listAdvertisedProductMetricsForDateRange } from "../amazon-ads/amazon-ads-report.service";
 import {
+  OrderEconomicsBasis,
   OrderEconomicsFeeBreakdown,
   OrderEconomicsLine,
   OrderEconomicsOrderRow,
@@ -14,16 +15,18 @@ import {
   OrderEconomicsResponse,
   OrderEconomicsSummary
 } from "./order-economics.types";
+import { goodsCost, netRevenueExGst, SettlementLine, SettlementSummary, summariseSettlement } from "./order-profit";
 
 // A small tolerance band so tiny rounding noise (a few paise) doesn't get
 // labelled PROFIT or LOSS. Anything within +/- this amount is BREAKEVEN.
 const BREAKEVEN_TOLERANCE_RUPEES = 1;
 
 const CAVEATS: string[] = [
+  "Orders marked Actual use Amazon's own settlement lines: price, fees, shipping, refunds. GST on the sale is removed, GST on Amazon fees and TCS are counted back as credits. Please confirm this GST treatment with your accountant.",
+  "Orders marked Estimate are not settled yet. They use the saved fee estimate and a return reserve, so they will change when Amazon settles them.",
   "Ad spend is pooled per ASIN per day across every campaign that advertised it, then split across that day's real orders for the same product (by quantity) — this is not Amazon's own last-click campaign attribution.",
-  "Costs use each product's saved fee estimate from Product Economics (referral fee, closing fee, shipping, pick & pack, storage, GST), not Amazon's real Settlement/Finance report. Treat every number here as an estimate, not a settled figure.",
-  "Returns and refunds are not yet tracked (no Amazon Returns or Settlement feed connected yet), so an order shown as profit here can still turn into a loss later if it is returned.",
-  "Cancelled orders are excluded from every total on this page.",
+  "An order shown as Actual can still change if it is returned later.",
+  "Cancelled orders are not listed. Their Amazon cancellation charges are subtracted from net profit.",
   "A product with no saved cost data in Product Economics shows as \"Needs cost data\" instead of a guessed profit number.",
   "Customer details are limited to the ship-to city/state/postal code Amazon's general order report provides. Buyer name and street address are Amazon-restricted PII that this app does not currently have separate approved access to.",
   "\"Repeat customer\" is an approximate signal based on matching ship-to city/state/postal code across orders, not a verified buyer identity (Amazon does not expose buyer name or email to this app). Two different households that share a delivery address — an apartment block, an office, a PO box — can show as a false match, and this signal can only see orders whose ship-to data has been backfilled."
@@ -53,6 +56,50 @@ function classifyProfitStatus(estimatedProfit: number | null): OrderEconomicsPro
   if (estimatedProfit > BREAKEVEN_TOLERANCE_RUPEES) return "PROFIT";
   if (estimatedProfit < -BREAKEVEN_TOLERANCE_RUPEES) return "LOSS";
   return "BREAKEVEN";
+}
+
+async function loadSettlementsByOrderId(sellerId: string, orderIds: string[]): Promise<Map<string, SettlementLine[]>> {
+  const byOrder = new Map<string, SettlementLine[]>();
+  const PAGE = 1000;
+  for (let start = 0; start < orderIds.length; start += 100) {
+    const chunk = orderIds.slice(start, start + 100);
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from("amazon_sp_settlements")
+        .select("id, amazon_order_id, transaction_type, amount_type, amount_description, amount")
+        .eq("seller_id", sellerId)
+        .in("amazon_order_id", chunk)
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) {
+        logSafeAmazonSpError("Could not load settlement lines for order economics.", error);
+        throw new Error("Could not load settlement lines for order economics.");
+      }
+      const rows = (data ?? []) as Array<SettlementLine & { amazon_order_id: string }>;
+      for (const row of rows) {
+        const list = byOrder.get(row.amazon_order_id) ?? [];
+        list.push(row);
+        byOrder.set(row.amazon_order_id, list);
+      }
+      if (rows.length < PAGE) break;
+    }
+  }
+  return byOrder;
+}
+
+function isReturnStatus(status: string | null): boolean {
+  return /return|reject|undeliver/i.test(status ?? "");
+}
+
+function actualBreakdownRows(s: SettlementSummary, share: number, goods: number): Array<{ label: string; amount: number }> {
+  const part = (v: number) => roundTwo(v * share);
+  return [
+    { label: "Amazon paid (after its fees and shipping)", amount: part(s.payout) },
+    { label: "TCS credit added back", amount: part(-s.tcs) },
+    { label: "GST on the sale removed", amount: part(-s.gstOnSale) },
+    { label: "GST credit on Amazon fees", amount: part(-s.gstOnFees) },
+    { label: "Product and packaging cost", amount: -goods }
+  ];
 }
 
 async function loadOrdersAndItems(sellerId: string, startDate: string, endDate: string): Promise<{
@@ -326,7 +373,12 @@ export async function getOrderEconomics(input: {
     breakevenOrderCount: 0,
     needsCostDataOrderCount: 0,
     zeroConversionAdSpend: 0,
-    zeroConversionAsinDateCount: 0
+    zeroConversionAsinDateCount: 0,
+    unallocatedAdSpend: 0,
+    cancellationCharges: 0,
+    netProfit: 0,
+    actualOrderCount: 0,
+    estimatedOrderCount: 0
   };
 
   if (orders.length === 0) {
@@ -340,6 +392,8 @@ export async function getOrderEconomics(input: {
       caveats: dynamicCaveats
     };
   }
+
+  const settlementsByOrderId = await loadSettlementsByOrderId(sellerId, orders.map((order) => order.amazon_order_id));
 
   const { bySku: economicsBySku, byAsin: economicsByAsin } = buildEconomicsMaps(economicsRows);
   const { bySku: imageBySku, byAsin: imageByAsin } = buildImageMaps(passports);
@@ -373,15 +427,28 @@ export async function getOrderEconomics(input: {
 
   const orderRows: OrderEconomicsOrderRow[] = [];
   let cancelledOrdersExcluded = 0;
+  let cancellationCharges = 0;
 
   for (const order of orders) {
     if (isCancelledStatus(order.order_status)) {
       cancelledOrdersExcluded += 1;
+      const lines = settlementsByOrderId.get(order.amazon_order_id);
+      if (lines) cancellationCharges = roundTwo(cancellationCharges + summariseSettlement(lines).cancellationCharge);
       continue;
     }
 
     const dateKey = toDateKey(order.purchase_date);
     const items = itemsByOrderId.get(order.amazon_order_id) ?? [];
+    const settlementLines = settlementsByOrderId.get(order.amazon_order_id);
+    const settlement = settlementLines ? summariseSettlement(settlementLines) : null;
+    const orderItemTotal = items.reduce((sum, item) => sum + (toNumberOrNull(item.item_price_amount) ?? 0), 0);
+    // Settled means Amazon has posted the sale, or it charged shipping on an order that sold nothing.
+    const isSettled = Boolean(settlement && (settlement.hasSale || (settlement.hasShippingCharge && orderItemTotal === 0)));
+    const totalUnits = items.reduce((sum, item) => sum + Math.max(toNumberOrNull(item.quantity_ordered) ?? 1, 1), 0);
+    const returning = isReturnStatus(order.order_status);
+    // Goods on their way back will be refunded, even if Amazon has already paid for the sale.
+    const refundDue = returning && Boolean(settlement?.hasSale) && !settlement?.refunded;
+    const basis: OrderEconomicsBasis = isSettled && !refundDue ? "ACTUAL" : returning ? "RETURN_IN_PROGRESS" : "ESTIMATE";
     const lines: OrderEconomicsLine[] = items.map((item) => {
       const asin = cleanText(item.asin);
       const sku = cleanText(item.sku);
@@ -407,7 +474,31 @@ export async function getOrderEconomics(input: {
       const dayQty = asinDateKey ? qtyByAsinDate.get(asinDateKey) ?? 0 : 0;
       const allocatedAdSpend = dayAdCost > 0 && dayQty > 0 ? roundTwo(dayAdCost * (quantityOrdered / dayQty)) : 0;
 
-      const estimatedProfit = nonAdCostTotal !== null ? roundTwo(itemRevenue - nonAdCostTotal - allocatedAdSpend) : null;
+      // F3. profitBeforeAds is null when this product has no saved cost.
+      const share = orderItemTotal > 0 ? itemRevenueRaw / orderItemTotal : quantityOrdered / Math.max(totalUnits, 1);
+      let profitBeforeAds: number | null = null;
+      let actualBreakdown: Array<{ label: string; amount: number }> | null = null;
+      if (hasUsableCostData) {
+        const costs = economics!;
+        if (basis === "ACTUAL") {
+          const sold = settlement!.keptSaleExGst > 0.5;
+          const goods = goodsCost(costs, quantityOrdered, sold);
+          profitBeforeAds = roundTwo(settlement!.amazonNet * share - goods);
+          actualBreakdown = actualBreakdownRows(settlement!, share, goods);
+        } else if (basis === "RETURN_IN_PROGRESS") {
+          profitBeforeAds = roundTwo(-(costs.shippingFee * quantityOrdered) - goodsCost(costs, quantityOrdered, false));
+        } else if (itemRevenue <= 0) {
+          // Amazon has not given a price yet, so there is nothing to work out.
+          profitBeforeAds = 0;
+        } else {
+          // Fees without GST (it is a credit) plus packaging and the return reserve.
+          const feesAndReserve = (costs.nonAdCost - costs.gstOnAmazonFees) * quantityOrdered;
+          profitBeforeAds = roundTwo(netRevenueExGst(itemRevenue, itemTax) - feesAndReserve - costs.packagingCost * quantityOrdered);
+        }
+      }
+      // Everything between the price the buyer paid and the profit, apart from ads.
+      const allCostsExceptAds = profitBeforeAds !== null ? roundTwo(itemRevenue - profitBeforeAds) : null;
+      const estimatedProfit = profitBeforeAds !== null ? roundTwo(profitBeforeAds - allocatedAdSpend) : null;
 
       const missingCostDataReason = hasUsableCostData
         ? null
@@ -429,9 +520,10 @@ export async function getOrderEconomics(input: {
         promotionDiscount,
         unitRevenue,
         nonAdCostPerUnit,
-        nonAdCostTotal,
-        feeBreakdownPerUnit,
-        feeBreakdownTotal,
+        nonAdCostTotal: allCostsExceptAds,
+        feeBreakdownPerUnit: basis === "ESTIMATE" ? feeBreakdownPerUnit : null,
+        feeBreakdownTotal: basis === "ESTIMATE" ? feeBreakdownTotal : null,
+        actualBreakdown,
         allocatedAdSpend,
         hasAdSpendDataForAsinDate: dayAdCost > 0,
         estimatedProfit,
@@ -460,6 +552,7 @@ export async function getOrderEconomics(input: {
       salesChannel: order.sales_channel,
       ...shipToInfo,
       isCancelled: false,
+      profitBasis: basis,
       lines,
       orderRevenue,
       orderNonAdCost,
@@ -485,13 +578,24 @@ export async function getOrderEconomics(input: {
     }
   }
 
+  // F4. Ad money that is not already inside an order's profit still has to be paid.
+  const totalAdCost = roundTwo(Array.from(adCostByAsinDate.values()).reduce((sum, cost) => sum + cost, 0));
+  const adInsideProfit = orderRows.reduce((sum, order) => sum + (order.orderEstimatedProfit !== null ? order.orderAdSpend : 0), 0);
+  const unallocatedAdSpend = roundTwo(Math.max(totalAdCost - adInsideProfit, 0));
+  const orderProfitTotal = roundTwo(orderRows.reduce((sum, order) => sum + (order.orderEstimatedProfit ?? 0), 0));
+
   const summary: OrderEconomicsSummary = {
+    unallocatedAdSpend,
+    cancellationCharges,
+    netProfit: roundTwo(orderProfitTotal - unallocatedAdSpend - cancellationCharges),
+    actualOrderCount: orderRows.filter((order) => order.profitBasis === "ACTUAL" && order.orderEstimatedProfit !== null).length,
+    estimatedOrderCount: orderRows.filter((order) => order.profitBasis !== "ACTUAL" && order.orderEstimatedProfit !== null).length,
     ordersConsidered: orderRows.length,
     cancelledOrdersExcluded,
     totalRevenue: roundTwo(orderRows.reduce((sum, order) => sum + order.orderRevenue, 0)),
     totalNonAdCost: roundTwo(orderRows.reduce((sum, order) => sum + (order.orderNonAdCost ?? 0), 0)),
     totalAdSpend: roundTwo(orderRows.reduce((sum, order) => sum + order.orderAdSpend, 0)),
-    totalEstimatedProfit: roundTwo(orderRows.reduce((sum, order) => sum + (order.orderEstimatedProfit ?? 0), 0)),
+    totalEstimatedProfit: orderProfitTotal,
     profitableOrderCount: orderRows.filter((order) => order.profitStatus === "PROFIT").length,
     lossOrderCount: orderRows.filter((order) => order.profitStatus === "LOSS").length,
     breakevenOrderCount: orderRows.filter((order) => order.profitStatus === "BREAKEVEN").length,
