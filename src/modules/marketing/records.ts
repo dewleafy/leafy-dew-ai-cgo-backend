@@ -67,6 +67,20 @@ export const RECORD_KINDS: Kind[] = [
       const e = r2(((n(v, "newUnits") - n(v, "oldUnits")) / n(v, "oldUnits")) / ((n(v, "newPrice") - n(v, "oldPrice")) / n(v, "oldPrice")));
       return [`Price response ${e}: ${e < -1 ? "buyers react strongly to price" : "buyers react little to price"}. Festivals and ads can also change sales.`];
     } },
+  { key: "SHARE", section: "growth", title: "Market share", help: "Your best estimate of monthly sales for you and the main rivals on one product type. It is only as good as the estimate.",
+    fields: [text("name", "Product type"), month, num("own", "Your sales (₹)"), num("first", "Rival 1 sales (₹)"), num("second", "Rival 2 sales (₹)", true), num("third", "Rival 3 sales (₹)", true), num("others", "All other sellers together (₹)", true)],
+    results: (v) => {
+      const total = ["own", "first", "second", "third", "others"].reduce((a, k) => a + n(v, k), 0);
+      if (total <= 0) return ["No sales entered."];
+      const hhi = ["own", "first", "second", "third"].reduce((a, k) => a + (n(v, k) / total) ** 2, 0);
+      return [`Your share: ${pct(n(v, "own") / total)}.`, hhi > 0.25 ? "A few sellers hold most of this market." : hhi > 0.15 ? "This market is moderately crowded at the top." : "No seller dominates this market."];
+    } },
+  { key: "AD_LEVEL", section: "growth", title: "Right ad spend", help: "Needs two tests first: how much sales change when ad spend changes, and when price changes (see Price test).",
+    fields: [text("name", "Product"), { ...num("adChange", "Ad spend was raised by (%)"), min: 1 }, num("salesFromAds", "Sales then rose by (%)"), { key: "price", label: "Price response from your price test (for example -2)", type: "number", min: -20, max: -0.1 }, num("sales", "Monthly sales of this product (₹)")],
+    results: (v) => {
+      const ratio = n(v, "salesFromAds") / n(v, "adChange") / Math.abs(n(v, "price"));
+      return [`Ad spend that fits these results: about ${pct(ratio)} of sales, ${rs(ratio * n(v, "sales"))} a month.`, "This is a guide from two small tests. Never go above your break-even ad cost."];
+    } },
   { key: "VISIBILITY", section: "quality", title: "AI answer visibility", help: "Ask AI assistants the questions a buyer would ask and count how often your product is named.",
     fields: [month, num("asked", "Questions asked"), num("named", "Times your product was named")],
     results: (v) => [share("Named", n(v, "named"), n(v, "asked"))] },

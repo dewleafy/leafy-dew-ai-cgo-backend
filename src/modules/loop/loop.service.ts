@@ -156,6 +156,13 @@ async function trialEvents(sellerId: string, logId: string): Promise<TrialEvent[
   return (data ?? []) as TrialEvent[];
 }
 
+// Read only: has the two-week record-only trial ended?
+export async function trialFinished(sellerId: string): Promise<boolean> {
+  const { data, error } = await supabase.from("experiments").select("created_at").eq("seller_id", sellerId).eq("engine_key", "P4_TRIAL").order("created_at", { ascending: true }).limit(1);
+  if (error || !data?.length) return false;
+  return Math.floor((Date.parse(indiaDay()) - Date.parse(indiaDay(new Date(data[0].created_at as string)))) / 86400000) + 1 > TRIAL_DAYS;
+}
+
 export async function recordTrial(sellerId: string) {
   const log = await trialLog(sellerId);
   const day = Math.floor((Date.parse(indiaDay()) - Date.parse(indiaDay(new Date(log.created_at)))) / 86400000) + 1;

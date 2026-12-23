@@ -14,6 +14,8 @@ export const FORMULA_REGISTRY = {
   F37: { name: "Idea score", formula: "0.35 × demand + 0.35 × profit + 0.15 × brand fit + 0.15 × ease, each 1 to 5" },
   F38: { name: "Unit economics", formula: "Per unit = price − landed cost − fees − returns cost; break-even units = investment / per unit" },
   F8: { name: "Price response", formula: "Change in units % / change in price %" },
+  F11: { name: "Share and concentration", formula: "Own sales / category sales; concentration = sum of squared shares" },
+  F12: { name: "Right ad level", formula: "Ad spend / sales = advertising response / price response" },
   F19: { name: "Forecast error", formula: "Sum of |actual − forecast| / sum of actual; forecast = average of the 4 weeks before" },
   F21: { name: "Product mix shift", formula: "Sum of (new share − old share) × ln(new share / old share)" },
   F29: { name: "Net value of AI", formula: "Benefit − tool cost − review cost − error cost" },
