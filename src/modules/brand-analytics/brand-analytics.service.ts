@@ -101,6 +101,6 @@ export async function getAmazonReports(sellerId: string) {
     const { reportId: _id, ...rest } = row.before_metrics;
     return rest;
   };
-  const names = await supabase.from("amazon_sp_listings").select("asin, title").eq("seller_id", sellerId).limit(1000);
-  return { repeat: newest("REPEAT"), queries: newest("QUERIES"), titles: Object.fromEntries((names.data ?? []).map((l) => [String(l.asin), String(l.title ?? "").slice(0, 60)])) };
+  const names = await supabase.from("amazon_sp_listings").select("asin, product_name").eq("seller_id", sellerId).limit(1000);
+  return { repeat: newest("REPEAT"), queries: newest("QUERIES"), titles: Object.fromEntries((names.data ?? []).map((l) => [String(l.asin), String(l.product_name ?? "").slice(0, 60)])) };
 }
