@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
 import { addIdea, decideIdea, getMarketing, MarketingError } from "./marketing.service";
+import { getAmazonReports, requestAmazonReports } from "../brand-analytics/brand-analytics.service";
 import { RecordError } from "./records";
 import { getInsights, getRecords, removeRecord, saveRecord } from "./records.service";
 
@@ -27,3 +28,5 @@ marketingRouter.get("/insights", handle((req) => getInsights(seller(req))));
 marketingRouter.post("/records", handle((req) => saveRecord(seller(req), (req.body ?? {}) as Record<string, unknown>)));
 marketingRouter.put("/records/:id", handle((req) => saveRecord(seller(req), (req.body ?? {}) as Record<string, unknown>, String(req.params.id))));
 marketingRouter.post("/records/:id/remove", handle((req) => removeRecord(seller(req), String(req.params.id))));
+marketingRouter.get("/amazon-data", handle((req) => getAmazonReports(seller(req))));
+marketingRouter.post("/amazon-data", handle((req) => requestAmazonReports(seller(req))));
