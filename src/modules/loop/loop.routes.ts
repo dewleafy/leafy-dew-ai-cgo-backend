@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
 import { getAutoStatus, setAuto, undoAutoBid } from "./autobid.service";
+import { actOnItem, getWeek } from "../weekly/week.service";
 import { checkPickups } from "../pickup-check/pickup.service";
 import { checkTests, closeTest, LoopError, recordTrial, reviewTrialEntry, startTest } from "./loop.service";
 
@@ -33,3 +34,8 @@ loopRouter.post("/auto", handle((req) => {
 }));
 loopRouter.post("/auto/:id/undo", handle((req) => undoAutoBid(seller(req), String(req.params.id))));
 loopRouter.get("/pickups", handle((req) => checkPickups(seller(req))));
+loopRouter.get("/week", handle((req) => getWeek(seller(req))));
+loopRouter.post("/week/act", handle((req) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  return actOnItem(seller(req), text(body.key), body.action === "skip" ? "skip" : "approve", text(body.previous));
+}));
