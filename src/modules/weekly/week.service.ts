@@ -1,0 +1,231 @@
+import { supabase } from "../../db/supabase";
+import { logger } from "../../utils/logger";
+import { ensureActionLedgerAction } from "../action-ledger/action-ledger.service";
+import { createActionForListingDraft } from "../listing-drafts/listing-drafts.service";
+import { executeListingContentAction } from "../listing-execution/listing-execution.service";
+import { closeTest, LoopError, startTest, checkTests, trialFinished } from "../loop/loop.service";
+import { getAutoStatus } from "../loop/autobid.service";
+import { getSafetyControlSettings } from "../safety-control/safety-control.service";
+import { getDecisions } from "../scorecard/decide.service";
+import { listSocialDrafts, updateSocialDraft } from "../social-drafts/social-drafts.service";
+import { writeNextDrafts } from "../social-writer/social-writer.service";
+import { MAX_FAILURES, pickItems, reviewStart } from "./week-math";
+
+// One short list a week. Nothing is sent anywhere until the owner presses a button on an item.
+const KEY = "WEEK_LIST";
+const indiaDay = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+export type Item = {
+  key: string;
+  // APP: the app does it on approval. YOU: the owner does it in Seller Central, then says so.
+  mode: "APP" | "YOU";
+  type: "UNDO" | "TITLE" | "TEST" | "JOB" | "POSTS" | "BIDS" | "STUCK";
+  title: string;
+  why: string;
+  what: string;
+  button: string;
+  rank: number;
+  asin?: string;
+  sku?: string;
+  kind?: string;
+  draftId?: string;
+  testId?: string;
+  postIds?: string[];
+  oldText?: string;
+  newText?: string;
+  askPrevious?: boolean;
+  status: "OPEN" | "DONE" | "SKIPPED";
+  note?: string;
+};
+type Snapshot = { id: string; items: Item[]; start: Date };
+
+async function liveListings(sellerId: string): Promise<boolean> {
+  return Boolean((await getSafetyControlSettings(sellerId))?.listingLiveExecutionEnabled);
+}
+
+async function testMeta(sellerId: string) {
+  const { data, error } = await supabase.from("experiments").select("id, asin, sku, result_status, before_metrics, after_metrics").eq("seller_id", sellerId).eq("engine_key", "P4_LOOP").order("created_at", { ascending: false }).limit(200);
+  if (error) throw new Error("Could not load your tests.");
+  return (data ?? []) as Array<{ id: string; asin: string; sku: string | null; result_status: string | null; before_metrics: { kind: string; changed: string; previous: string; applied?: boolean }; after_metrics: { undone?: boolean } | null }>;
+}
+
+async function newTitle(sellerId: string, sku: string) {
+  const { data, error } = await supabase.from("listing_optimization_drafts").select("id, current_value, proposed_value, metadata").eq("seller_id", sellerId).eq("sku", sku).eq("draft_type", "TITLE").eq("status", "DRAFTED").order("created_at", { ascending: false }).limit(1);
+  if (error) throw new Error("Could not load listing drafts.");
+  const d = data?.[0];
+  return d?.proposed_value && d.current_value && d.proposed_value !== d.current_value && !(d.metadata as { complianceBlocked?: boolean } | null)?.complianceBlocked
+    ? { id: d.id as string, from: String(d.current_value), to: String(d.proposed_value) } : null;
+}
+
+async function build(sellerId: string): Promise<Item[]> {
+  const [tests, meta, decisions, live, posts, trialDone, auto] = await Promise.all([
+    checkTests(sellerId), testMeta(sellerId), getDecisions(sellerId), liveListings(sellerId),
+    listSocialDrafts({ sellerId, status: "DRAFT", limit: 100 }), trialFinished(sellerId), getAutoStatus(sellerId, false)
+  ]);
+  const items: Item[] = [];
+  const failures = (asin: string, kind: string) => meta.filter((t) => t.asin === asin && t.before_metrics.kind === kind && t.result_status === "LOST").length;
+
+  // 1. Changes that made things worse come first.
+  for (const t of tests.filter((x) => x.status === "COMPLETED" && x.result === "LOST" && !x.undone)) {
+    const m = meta.find((x) => x.id === t.id);
+    const app = Boolean(m?.before_metrics.applied) && live;
+    items.push({
+      key: `undo:${t.id}`, mode: app ? "APP" : "YOU", type: "UNDO", testId: t.id, asin: t.asin, sku: t.sku ?? undefined, rank: 1e12, status: "OPEN",
+      title: `Put it back: ${t.name}`, why: t.summary ?? "The change did not work.", what: `Put back what was there before: ${t.previous}`,
+      button: app ? "Approve: app puts it back" : "I put it back", oldText: t.changed, newText: t.previous
+    });
+  }
+
+  // 2. Running tests stay untouched; then the next change for each product.
+  const running = new Set(tests.filter((t) => t.status === "RUNNING").map((t) => t.asin));
+  for (const p of decisions.proposals) {
+    const name = p.productName ?? p.sku ?? p.asin;
+    const base = { asin: p.asin, sku: p.sku ?? undefined, kind: p.kind, why: p.evidence, status: "OPEN" as const };
+    if (running.has(p.asin)) continue;
+    if (!p.needed) {
+      items.push({ ...base, key: `job:${p.asin}:${p.kind}`, mode: "YOU", type: "JOB", rank: p.kind === "STOCK" ? 1e11 : p.kind === "COST" ? 2 : 1, title: `${p.problem}: ${name}`, what: p.action, button: "I did it" });
+      continue;
+    }
+    const rank = 1000 + (p.expectedValue ?? 0);
+    if (failures(p.asin, p.kind) >= MAX_FAILURES) {
+      items.push({ ...base, key: `stuck:${p.asin}:${p.kind}`, mode: "YOU", type: "STUCK", rank, title: `Your decision needed: ${name}`, what: `${MAX_FAILURES} changes did not work for "${p.problem}". Think about the price, the pictures or the product itself.`, button: "I have decided" });
+      continue;
+    }
+    const draft = p.kind === "NOT_CLICKED" && p.sku ? await newTitle(sellerId, p.sku) : null;
+    if (draft) {
+      items.push({ ...base, key: `title:${draft.id}`, mode: live ? "APP" : "YOU", type: "TITLE", draftId: draft.id, rank: rank + 1, title: `New title: ${name}`, what: live ? "The app sends the new title to Amazon." : "Copy the new title into Seller Central.", button: live ? "Approve: app changes it" : "I changed it", oldText: draft.from, newText: draft.to });
+    } else {
+      items.push({ ...base, key: `test:${p.asin}:${p.kind}`, mode: "YOU", type: "TEST", rank, title: `${p.problem}: ${name}`, what: p.action, button: "I did it", askPrevious: true });
+    }
+  }
+
+  // 3. Social posts waiting, as one approval.
+  const coming = posts.filter((p) => !p.plannedDate || p.plannedDate >= indiaDay());
+  if (coming.length) {
+    items.push({ key: `posts:${coming[0].id}`, mode: "APP", type: "POSTS", postIds: coming.map((p) => p.id), rank: 900, status: "OPEN", title: `${coming.length} social post(s) for this week`, why: "Planned posts wait for your approval.", what: "Approved posts go out on their planned day if automatic posting is on.", button: "Approve all", newText: coming.map((p) => `${p.plannedDate ?? ""} ${p.platform}: ${p.caption}`).join("\n\n") });
+  }
+
+  // 4. The one automatic step, once its trial is over.
+  if (trialDone && !auto.locks.switchedOn) {
+    items.push({ key: "bids:review", mode: "YOU", type: "BIDS", rank: 950, status: "OPEN", title: "Automatic bid lowering is ready to review", why: "The two-week record-only trial has finished.", what: "Open Results, read what it would have done, then switch it on if you agree.", button: "I have reviewed it" });
+  }
+  return pickItems(items);
+}
+
+async function stored(sellerId: string, start: Date): Promise<Snapshot | null> {
+  const { data, error } = await supabase.from("experiments").select("id, before_metrics").eq("seller_id", sellerId).eq("engine_key", KEY).eq("name", `Week ${indiaDay(start)}`).order("created_at", { ascending: true }).limit(1);
+  if (error) throw new Error("Could not load this week's list.");
+  return data?.[0] ? { id: data[0].id as string, items: (data[0].before_metrics as { items: Item[] }).items, start } : null;
+}
+
+async function save(id: string, items: Item[]): Promise<void> {
+  const { error } = await supabase.from("experiments").update({ before_metrics: { items }, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) throw new Error("Could not save.");
+}
+
+let making: Promise<Snapshot> | null = null;
+
+async function make(sellerId: string, start: Date): Promise<Snapshot> {
+  // Write next week's posts first if none are waiting. A failure here never blocks the list.
+  try {
+    const waiting = await listSocialDrafts({ sellerId, status: "DRAFT", limit: 100 });
+    if (!waiting.some((p) => (p.plannedDate ?? "") >= indiaDay())) await writeNextDrafts({ sellerId, days: 7, limit: 5 });
+  } catch (error) {
+    logger.warn("Weekly post drafts were not written.", { message: error instanceof Error ? error.message : "unknown" });
+  }
+  const items = await build(sellerId);
+  const name = `Week ${indiaDay(start)}`;
+  const { error } = await supabase.from("experiments").insert({ seller_id: sellerId, engine_key: KEY, experiment_type: "OTHER", name, experiment_name: name, status: "PAUSED", before_metrics: { items } });
+  if (error) throw new Error("Could not save this week's list.");
+  const made = await stored(sellerId, start);
+  if (!made) throw new Error("Could not save this week's list.");
+  return made;
+}
+
+async function current(sellerId: string): Promise<Snapshot> {
+  const start = reviewStart(new Date());
+  const found = await stored(sellerId, start);
+  if (found) return found;
+  making ??= make(sellerId, start).finally(() => { making = null; });
+  return making;
+}
+
+export async function getWeek(sellerId: string) {
+  const week = await current(sellerId);
+  const [live, tests] = await Promise.all([liveListings(sellerId), checkTests(sellerId)]);
+  return {
+    from: week.start.toISOString(), nextReview: new Date(week.start.getTime() + 7 * 86400000).toISOString(), liveListings: live, items: week.items,
+    testsRunning: tests.filter((t) => t.status === "RUNNING").length,
+    worked: tests.filter((t) => t.result === "WON").length,
+    failed: tests.filter((t) => t.result === "LOST").length
+  };
+}
+
+export async function runScheduledWeek(sellerId: string): Promise<string> {
+  const week = await current(sellerId);
+  return `Weekly list: ${week.items.filter((i) => i.status === "OPEN").length} waiting.`;
+}
+
+const busy = new Set<string>();
+
+export async function actOnItem(sellerId: string, key: string, action: "approve" | "skip", previous = ""): Promise<string> {
+  if (busy.has(key)) throw new LoopError(409, "Already working on this.");
+  busy.add(key);
+  try {
+    const week = await current(sellerId);
+    const item = week.items.find((i) => i.key === key);
+    if (!item || item.status !== "OPEN") throw new LoopError(404, "This item is no longer waiting.");
+    let note = "Skipped.";
+    if (action === "approve") note = await carryOut(sellerId, item, previous.trim());
+    item.status = action === "approve" ? "DONE" : "SKIPPED";
+    item.note = note;
+    await save(week.id, week.items);
+    return note;
+  } finally {
+    busy.delete(key);
+  }
+}
+
+async function markApplied(sellerId: string, asin: string): Promise<void> {
+  const test = (await testMeta(sellerId)).find((t) => t.asin === asin);
+  if (test) await supabase.from("experiments").update({ before_metrics: { ...test.before_metrics, applied: true } }).eq("id", test.id);
+}
+
+async function carryOut(sellerId: string, item: Item, previous: string): Promise<string> {
+  if (item.type === "POSTS") {
+    for (const id of item.postIds ?? []) await updateSocialDraft(id, { status: "APPROVED" });
+    return "Posts approved.";
+  }
+  if (item.type === "TITLE") {
+    if (item.mode === "APP") {
+      if (!(await liveListings(sellerId))) throw new LoopError(400, "Listing Content Live Execution is OFF, so the app cannot change the listing.");
+      const { actionId } = await createActionForListingDraft(item.draftId as string);
+      const result = await executeListingContentAction({ sellerId, actionId, actor: "founder" });
+      if (result.mode !== "EXECUTED") throw new LoopError(400, result.message);
+    }
+    await startTest(sellerId, { asin: item.asin as string, kind: item.kind as string, changed: `New title: ${item.newText}`, previous: item.oldText as string });
+    if (item.mode === "APP") await markApplied(sellerId, item.asin as string);
+    return item.mode === "APP" ? "Sent to Amazon. Being measured now." : "Recorded. Being measured now.";
+  }
+  if (item.type === "TEST") {
+    if (!previous) throw new LoopError(400, "Write what was there before, so it can be put back.");
+    await startTest(sellerId, { asin: item.asin as string, kind: item.kind as string, changed: item.what, previous });
+    return "Recorded. Being measured now.";
+  }
+  if (item.type === "UNDO") {
+    if (item.mode === "APP") {
+      if (!(await liveListings(sellerId))) throw new LoopError(400, "Listing Content Live Execution is OFF, so the app cannot change the listing.");
+      const { row } = await ensureActionLedgerAction({
+        sellerId, source: "LISTING_DRAFT_SYSTEM", sourceId: `undo:${item.testId}`, actionType: "LISTING_TITLE_DRAFT_REVIEW", entityType: "SKU", entityId: item.sku as string,
+        sku: item.sku, asin: item.asin, title: "Put the old title back", summary: item.why, recommendedAction: "REVIEW_LISTING_DRAFT", riskLevel: "LOW", confidenceLabel: "HIGH",
+        approvalTier: "TIER_2", requiresApproval: true, state: "WAITING_FOR_APPROVAL", approvalStatus: "PENDING",
+        payload: { draftType: "TITLE", proposedValue: item.newText }, evidence: { testId: item.testId }, guardrails: {}
+      });
+      const result = await executeListingContentAction({ sellerId, actionId: row.id, actor: "founder" });
+      if (result.mode !== "EXECUTED") throw new LoopError(400, result.message);
+    }
+    await closeTest(sellerId, item.testId as string);
+    return "Put back.";
+  }
+  return "Done.";
+}

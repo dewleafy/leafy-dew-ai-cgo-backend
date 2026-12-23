@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import { pickItems, reviewStart } from "../src/modules/weekly/week-math";
+
+// Wednesday 23 Dec 2026, 23:00 India -> Sunday 20 Dec 18:00 India (12:30 UTC).
+assert.equal(reviewStart(new Date("2026-12-23T17:30:00Z")).toISOString(), "2026-12-20T12:30:00.000Z");
+// Sunday 5:59 pm still belongs to the week before; 6 pm starts the new one.
+assert.equal(reviewStart(new Date("2026-12-27T12:29:00Z")).toISOString(), "2026-12-20T12:30:00.000Z");
+assert.equal(reviewStart(new Date("2026-12-27T12:30:00Z")).toISOString(), "2026-12-27T12:30:00.000Z");
+const items = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ key: `k${n}`, rank: n, asin: n > 5 ? "same" : `a${n}` }));
+assert.deepEqual(pickItems(items).map((i) => i.key), ["k7", "k5", "k4", "k3", "k2"]);
+console.log("week tests passed");

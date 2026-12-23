@@ -16,7 +16,7 @@ import {
 } from "./experiments.types";
 
 // Marketing ideas and records are stored in the same table but are not experiments.
-const NOT_IDEAS = "engine_key.is.null,engine_key.not.in.(P5_IDEA,P5_REC,P4_AUTO,BA_DATA,PICKUP_CHECK)";
+const NOT_IDEAS = "engine_key.is.null,engine_key.not.in.(P5_IDEA,P5_REC,P4_AUTO,BA_DATA,PICKUP_CHECK,WEEK_LIST)";
 
 export const EXPERIMENT_TYPES: ExperimentType[] = [
   "PPC_BID_TEST",
