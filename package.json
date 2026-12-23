@@ -29,7 +29,8 @@
     "test:loop": "tsx scripts/loop.test.ts",
     "test:marketing": "tsx scripts/marketing.test.ts",
     "test:autobid": "tsx scripts/autobid.test.ts",
-    "test:brand-analytics": "tsx scripts/brand-analytics.test.ts"
+    "test:brand-analytics": "tsx scripts/brand-analytics.test.ts",
+    "test:search-words": "tsx scripts/search-words.test.ts"
   },
   "keywords": [
     "amazon-sp-api",

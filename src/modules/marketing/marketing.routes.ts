@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
 import { addIdea, decideIdea, getMarketing, MarketingError } from "./marketing.service";
 import { getAmazonReports, requestAmazonReports } from "../brand-analytics/brand-analytics.service";
+import { getSearchWords } from "../brand-analytics/search-words.service";
 import { RecordError } from "./records";
 import { getInsights, getRecords, removeRecord, saveRecord } from "./records.service";
 
@@ -30,3 +31,4 @@ marketingRouter.put("/records/:id", handle((req) => saveRecord(seller(req), (req
 marketingRouter.post("/records/:id/remove", handle((req) => removeRecord(seller(req), String(req.params.id))));
 marketingRouter.get("/amazon-data", handle((req) => getAmazonReports(seller(req))));
 marketingRouter.post("/amazon-data", handle((req) => requestAmazonReports(seller(req))));
+marketingRouter.get("/search-words", handle((req) => getSearchWords(seller(req), String(req.query.sku ?? ""))));
