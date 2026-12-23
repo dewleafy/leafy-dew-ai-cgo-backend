@@ -38,3 +38,5 @@ assert.equal(forecastError(steady, today).wape, 0);
 assert.equal(mixDrift(steady, today).psi, 0);
 console.log("records and insights tests passed");
 assert.match(kind("REVIEWS").results({ rating: 3.8, total: 40, low: 6, added: 2 }, today)[1], /under 4/);
+assert.match(kind("SHARE").results({ own: 50, first: 50 }, today)[0], /50%/);
+assert.match(kind("AD_LEVEL").results({ adChange: 50, salesFromAds: 10, price: -2, sales: 10000 }, today)[0], /10%.*₹1,000/);

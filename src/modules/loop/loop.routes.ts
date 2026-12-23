@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
+import { getAutoStatus, setAuto, undoAutoBid } from "./autobid.service";
 import { checkTests, closeTest, LoopError, recordTrial, reviewTrialEntry, startTest } from "./loop.service";
 
 export const loopRouter = Router();
@@ -24,3 +25,9 @@ loopRouter.post("/tests", handle((req) => {
 }));
 loopRouter.post("/tests/:id/close", handle((req) => closeTest(seller(req), String(req.params.id))));
 loopRouter.post("/trial/:id/review", handle((req) => reviewTrialEntry(seller(req), String(req.params.id), (req.body as { agree?: unknown })?.agree === true)));
+loopRouter.get("/auto", handle((req) => getAutoStatus(seller(req), req.query.preview === "1")));
+loopRouter.post("/auto", handle((req) => {
+  const body = (req.body ?? {}) as { reviewed?: unknown; switchedOn?: unknown };
+  return setAuto(seller(req), { reviewed: body.reviewed === true, switchedOn: typeof body.switchedOn === "boolean" ? body.switchedOn : undefined });
+}));
+loopRouter.post("/auto/:id/undo", handle((req) => undoAutoBid(seller(req), String(req.params.id))));

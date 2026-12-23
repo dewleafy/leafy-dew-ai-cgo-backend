@@ -1,4 +1,5 @@
 import { runLoopCheck } from "../loop/loop.service";
+import { runAutoBids } from "../loop/autobid.service";
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
 import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpOrderReport, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
@@ -570,6 +571,15 @@ async function runScheduledSalesRecovery(sellerId: string): Promise<string> {
   }
 }
 
+async function runScheduledAutoBids(sellerId: string): Promise<string> {
+  try {
+    return await runAutoBids(sellerId);
+  } catch (error) {
+    logger.warn("Automatic bid step failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    return "Automatic bids skipped this tick.";
+  }
+}
+
 async function runScheduledLoopCheck(sellerId: string): Promise<string> {
   try {
     return await runLoopCheck(sellerId);
@@ -600,8 +610,9 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const ordersSummary = await runScheduledOrdersSync(sellerId);
     const recoverySummary = await runScheduledSalesRecovery(sellerId);
     const loopSummary = await runScheduledLoopCheck(sellerId);
+    const autoBidSummary = await runScheduledAutoBids(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
