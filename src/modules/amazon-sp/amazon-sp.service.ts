@@ -809,7 +809,7 @@ async function waitForListingsReport(input: {
   return { reportId, report };
 }
 
-async function loadAmazonSpReportDocument(input: {
+export async function loadAmazonSpReportDocument(input: {
   accessToken: string;
   region: AmazonSpConnectionRow["region"];
   reportDocumentId: string;
@@ -4095,3 +4095,5 @@ export async function syncAmazonSpListingDetails(input: { sellerId: string; limi
   }
   return { ok: true, sellerId, totalListings: skus.length, attempted: batch.length, saved, failedCount: failed.length, failed: failed.slice(0, 10) };
 }
+
+export const getAmazonSpAccessTokenFor = (connectionId: string) => getAmazonSpAccessToken(connectionId);

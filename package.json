@@ -28,7 +28,8 @@
     "test:listing-examples": "tsx scripts/listing-examples.test.ts",
     "test:loop": "tsx scripts/loop.test.ts",
     "test:marketing": "tsx scripts/marketing.test.ts",
-    "test:autobid": "tsx scripts/autobid.test.ts"
+    "test:autobid": "tsx scripts/autobid.test.ts",
+    "test:brand-analytics": "tsx scripts/brand-analytics.test.ts"
   },
   "keywords": [
     "amazon-sp-api",

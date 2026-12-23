@@ -30,5 +30,7 @@ export function pickTrafficDaysToRequest(input: {
     if (!withVisits.has(day)) noVisits.push(day);
     else if (input.nowMs - dayStart >= SETTLED_AFTER_DAYS * DAY_MS && (asked === undefined || asked - dayStart < SETTLED_AFTER_DAYS * DAY_MS)) notFinal.push(day);
   }
+  // Amazon accepts only a few requests at a time, so the days waiting longest go first.
+  noVisits.sort((a, b) => (lastAsked.get(a) ?? 0) - (lastAsked.get(b) ?? 0));
   return [...noVisits, ...notFinal].slice(0, MAX_PER_RUN);
 }

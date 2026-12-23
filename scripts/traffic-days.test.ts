@@ -21,3 +21,6 @@ assert.deepEqual(pickTrafficDaysToRequest({ wanted: ["2026-12-18"], rows, nowMs,
 assert.deepEqual(pickTrafficDaysToRequest({ wanted: ["2026-12-18"], rows, nowMs, jobs: [{ data_end_time: "2026-12-18T23:59:59Z", created_at: "2026-12-21T06:00:00Z" }] }), []);
 
 console.log("traffic days tests passed");
+
+// The day that has waited longest is asked for first.
+assert.deepEqual(pickTrafficDaysToRequest({ wanted: ["2026-12-21", "2026-12-20"], rows: [], nowMs, jobs: [{ data_end_time: "2026-12-21T23:59:59Z", created_at: "2026-12-20T12:00:00Z" }, { data_end_time: "2026-12-20T23:59:59Z", created_at: "2026-12-19T12:00:00Z" }] }), ["2026-12-20", "2026-12-21"]);
