@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
 import { getAutoStatus, setAuto, undoAutoBid } from "./autobid.service";
+import { checkPickups } from "../pickup-check/pickup.service";
 import { checkTests, closeTest, LoopError, recordTrial, reviewTrialEntry, startTest } from "./loop.service";
 
 export const loopRouter = Router();
@@ -31,3 +32,4 @@ loopRouter.post("/auto", handle((req) => {
   return setAuto(seller(req), { reviewed: body.reviewed === true, switchedOn: typeof body.switchedOn === "boolean" ? body.switchedOn : undefined });
 }));
 loopRouter.post("/auto/:id/undo", handle((req) => undoAutoBid(seller(req), String(req.params.id))));
+loopRouter.get("/pickups", handle((req) => checkPickups(seller(req))));

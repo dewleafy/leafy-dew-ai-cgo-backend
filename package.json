@@ -30,7 +30,8 @@
     "test:marketing": "tsx scripts/marketing.test.ts",
     "test:autobid": "tsx scripts/autobid.test.ts",
     "test:brand-analytics": "tsx scripts/brand-analytics.test.ts",
-    "test:search-words": "tsx scripts/search-words.test.ts"
+    "test:search-words": "tsx scripts/search-words.test.ts",
+    "test:pickup": "tsx scripts/pickup.test.ts"
   },
   "keywords": [
     "amazon-sp-api",

@@ -1,4 +1,5 @@
 import { runLoopCheck } from "../loop/loop.service";
+import { recordPickups } from "../pickup-check/pickup.service";
 import { runAutoBids } from "../loop/autobid.service";
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
@@ -610,9 +611,10 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const ordersSummary = await runScheduledOrdersSync(sellerId);
     const recoverySummary = await runScheduledSalesRecovery(sellerId);
     const loopSummary = await runScheduledLoopCheck(sellerId);
+    const pickupSummary = await recordPickups(sellerId).catch((error) => { logger.warn("Pickup check failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Pickup check skipped."; });
     const autoBidSummary = await runScheduledAutoBids(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary} ${pickupSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
