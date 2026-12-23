@@ -1,3 +1,4 @@
+import { latestQueries } from "../brand-analytics/search-words.service";
 import { createHash } from "crypto";
 import { supabase } from "../../db/supabase";
 import { ensureActionLedgerAction } from "../action-ledger/action-ledger.service";
@@ -67,6 +68,7 @@ type ProductContext = {
   existingItemHighlights?: string | null;
   // Bullet points on the live Amazon listing.
   liveBullets?: string[];
+  buyerSearches?: string[];
 };
 
 type DraftCandidate = {
@@ -270,7 +272,11 @@ async function draftValueWithAi(input: {
     return { value: input.fallback, aiCall: false, aiBlockedReason: "INSUFFICIENT_PRODUCT_DATA" };
   }
 
-  const prompt = `${AI_DRAFT_INSTRUCTIONS[input.draftType]}\n\nProduct facts:\n${facts}${input.extraContext ? `\n${input.extraContext}` : ""}`;
+  // Words buyers really typed (Amazon Brand Analytics). Only for text a shopper reads, and only where true.
+  const searches = ["TITLE", "BULLETS", "DESCRIPTION"].includes(input.draftType) && input.product.buyerSearches?.length
+    ? `\nWhat buyers typed on Amazon: ${input.product.buyerSearches.join("; ")}. Use these words only where the product facts above show they are true of this product.`
+    : "";
+  const prompt = `${AI_DRAFT_INSTRUCTIONS[input.draftType]}\n\nProduct facts:\n${facts}${input.extraContext ? `\n${input.extraContext}` : ""}${searches}`;
 
   try {
     const result = await generateAiResponse({
@@ -590,6 +596,9 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
       .limit(1000)
   ]);
 
+  // Best effort: drafts are still written if there is no search report.
+  const searchReport = await latestQueries(sellerId).catch(() => null);
+
   if (listingsResult.error) throw new Error(listingsResult.error.message);
   if (passportsResult.error) throw new Error(passportsResult.error.message);
 
@@ -622,7 +631,8 @@ async function loadProductContexts(sellerId: string): Promise<ProductContext[]> 
       passport,
       listing,
       existingItemHighlights: skuKey ? highlightsBySku.get(skuKey) ?? null : null,
-      liveBullets: skuKey ? bulletsBySku.get(skuKey) ?? [] : []
+      liveBullets: skuKey ? bulletsBySku.get(skuKey) ?? [] : [],
+      buyerSearches: searchReport?.byAsin.get(cleanText(listing.asin) ?? "")?.slice(0, 10).map((q) => q.query)
     });
   }
 

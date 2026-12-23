@@ -43,5 +43,5 @@ export function readQueries(doc: { dataByAsin?: Row[] }) {
     }))
     .filter((r) => r.query)
     .sort((a, b) => b.bought - a.bought || b.clicks - a.clicks || b.volume - a.volume)
-    .slice(0, 100);
+    .slice(0, 500);
 }
