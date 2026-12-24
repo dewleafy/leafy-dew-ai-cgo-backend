@@ -35,6 +35,11 @@ const STARTUP_DELAY_MS = 30 * 1000; // wait for the server to finish booting fir
 const ATTRIBUTE_SYNC_BATCH_SIZE = 100;
 const ATTRIBUTE_SYNC_MAX_BATCHES = 10; // safety ceiling; normal stop is one full pass
 
+// Listings and their attributes change rarely: every 6 hours is enough (was every 15 minutes).
+const CATALOG_MIN_GAP_MS = 6 * 60 * 60 * 1000;
+let lastListingsRunAt = 0;
+let lastAttributesRunAt = 0;
+
 let lastRunAt: string | null = null;
 let lastRunSummary: string | null = null;
 let isRunning = false;
@@ -46,6 +51,8 @@ export function getBackgroundAmazonSyncStatus(): { lastRunAt: string | null; las
 }
 
 async function runListingsDiscovery(sellerId: string): Promise<string> {
+  if (Date.now() - lastListingsRunAt < CATALOG_MIN_GAP_MS) return "Listings: checked recently, skipped.";
+  lastListingsRunAt = Date.now();
   try {
     // Reuse a report Amazon is still generating from a previous tick, instead of
     // requesting a brand-new one every 15 minutes (which meant a report that took
@@ -55,6 +62,7 @@ async function runListingsDiscovery(sellerId: string): Promise<string> {
     const result = await syncAmazonSpListings({ sellerId, reportId: pendingReportId });
     if ("status" in result && result.status === "PROCESSING") {
       if (result.reportId) pendingListingsReportIdBySeller.set(sellerId, result.reportId);
+      lastListingsRunAt = 0; // Amazon is still building the report; look again next cycle
       return `Listings report still processing on Amazon's side (reportId ${result.reportId ?? "unknown"}) — will continue checking next run.`;
     }
     pendingListingsReportIdBySeller.delete(sellerId);
@@ -71,12 +79,15 @@ async function runListingsDiscovery(sellerId: string): Promise<string> {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     logger.warn("Background listings sync failed.", { message });
+    lastListingsRunAt = 0; // try again next cycle
     pendingListingsReportIdBySeller.delete(sellerId);
     return `Listings sync skipped this run (${message}).`;
   }
 }
 
 async function runAttributeSync(sellerId: string): Promise<string> {
+  if (Date.now() - lastAttributesRunAt < CATALOG_MIN_GAP_MS) return "Attributes: checked recently, skipped.";
+  lastAttributesRunAt = Date.now();
   let totalChecked = 0;
   let totalUpdated = 0;
   let totalEligible: number | undefined;
@@ -95,6 +106,7 @@ async function runAttributeSync(sellerId: string): Promise<string> {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     logger.warn("Background attribute sync failed.", { message });
+    lastAttributesRunAt = 0;
     return `Attribute sync skipped this run (${message}).`;
   }
 }

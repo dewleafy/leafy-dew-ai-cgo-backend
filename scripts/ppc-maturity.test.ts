@@ -1,5 +1,5 @@
 // Dummy values so env validation passes; no real network or database is touched.
-for (const [k, v] of Object.entries({ SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "x", APP_BASE_URL: "http://x", ENCRYPTION_KEY: "x", AMAZON_LWA_CLIENT_ID: "x", AMAZON_LWA_CLIENT_SECRET: "x", AMAZON_APP_ID: "x" })) process.env[k] ??= v;
+for (const [k, v] of Object.entries({ SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "x", APP_BASE_URL: "http://x", ENCRYPTION_KEY: "x", AMAZON_LWA_CLIENT_ID: "x", AMAZON_LWA_CLIENT_SECRET: "x", AMAZON_APP_ID: "x", DB_CACHE_MS: "0" })) process.env[k] ??= v;
 let ECONS: Record<string, any> = {}; let ROWS: any[] = []; let CAMPAIGNS: any[] = [];
 const ASIN_A = "B0AAAAAAAA";
 let ADV: any[] = [{ campaign_id: "C1", ad_group_id: "G1", advertised_asin: ASIN_A, advertised_sku: "SKU-A", cost: 100 }];
