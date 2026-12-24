@@ -33,7 +33,8 @@
     "test:search-words": "tsx scripts/search-words.test.ts",
     "test:pickup": "tsx scripts/pickup.test.ts",
     "test:week": "tsx scripts/week.test.ts",
-    "test:egress": "tsx scripts/egress.test.ts"
+    "test:egress": "tsx scripts/egress.test.ts",
+    "test:ad-care": "tsx scripts/ad-care.test.ts"
   },
   "keywords": [
     "amazon-sp-api",

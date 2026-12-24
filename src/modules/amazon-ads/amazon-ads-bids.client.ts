@@ -1,4 +1,4 @@
-// Reads and lowers Sponsored Products target bids. Used only by the locked automatic step.
+// Reads and lowers Sponsored Products target bids. Also holds the signed-in session for the other ad changes.
 import axios from "axios";
 import { logger } from "../../utils/logger";
 import { getAmazonAdsAccessToken } from "./amazon-ads-token.service";
@@ -6,7 +6,7 @@ import { loadAmazonAdsCampaignContext } from "./amazon-ads.controller";
 
 const HOSTS: Record<string, string> = { NA: "https://advertising-api.amazon.com", EU: "https://advertising-api-eu.amazon.com", FE: "https://advertising-api-fe.amazon.com" };
 
-async function session(sellerId: string) {
+export async function adsSession(sellerId: string) {
   const context = await loadAmazonAdsCampaignContext(sellerId);
   if (!context.ok) throw new Error(context.message);
   const token = await getAmazonAdsAccessToken(context.connection.id);
@@ -32,7 +32,7 @@ type Clause = { targetId?: string; bid?: number; state?: string; adGroupId?: str
 // Current bid of each target; a target with no bid of its own uses its ad group's default bid.
 export async function readTargetBids(sellerId: string, targetIds: string[]): Promise<LiveTarget[]> {
   if (!targetIds.length) return [];
-  const call = await session(sellerId);
+  const call = await adsSession(sellerId);
   const data = await call("post", "/sp/targets/list", "application/vnd.spTargetingClause.v3+json", { maxResults: 100, targetIdFilter: { include: targetIds.slice(0, 100) } });
   const clauses = (data.targetingClauses ?? []) as Clause[];
   const needDefault = [...new Set(clauses.filter((c) => !c.bid && c.adGroupId).map((c) => String(c.adGroupId)))];
@@ -45,7 +45,7 @@ export async function readTargetBids(sellerId: string, targetIds: string[]): Pro
 }
 
 export async function writeTargetBid(sellerId: string, targetId: string, bid: number): Promise<void> {
-  const call = await session(sellerId);
+  const call = await adsSession(sellerId);
   const data = await call("put", "/sp/targets", "application/vnd.spTargetingClause.v3+json", { targetingClauses: [{ targetId, bid }] });
   const result = (data.targetingClauses ?? {}) as { success?: unknown[] };
   if (!result.success?.length) {

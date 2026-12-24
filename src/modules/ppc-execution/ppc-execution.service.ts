@@ -1,3 +1,4 @@
+import { addNegativeKeyword, addNegativeProduct } from "../amazon-ads/amazon-ads-writes.client";
 import axios from "axios";
 import { env } from "../../config/env";
 import { supabase } from "../../db/supabase";
@@ -75,67 +76,6 @@ async function loadAmazonExecutionContext(sellerId: string): Promise<{
     region: connection.region,
     profileId: profile.profile_id
   };
-}
-
-async function callAmazonNegativeKeyword(input: {
-  accessToken: string;
-  region: AmazonAdsRegion;
-  profileId: string;
-  campaignId: string;
-  adGroupId: string;
-  keywordText: string;
-}): Promise<unknown> {
-  const body = [
-    {
-      campaignId: input.campaignId,
-      adGroupId: input.adGroupId,
-      keywordText: input.keywordText,
-      matchType: "NEGATIVE_EXACT",
-      state: "enabled"
-    }
-  ];
-
-  const response = await axios.post(`${AMAZON_ADS_API_ENDPOINTS[input.region]}/sp/negativeKeywords`, body, {
-    headers: {
-      Authorization: `Bearer ${input.accessToken}`,
-      "Amazon-Advertising-API-ClientId": env.AMAZON_ADS_CLIENT_ID ?? "",
-      "Amazon-Advertising-API-Scope": input.profileId,
-      "Content-Type": "application/vnd.spNegativeKeyword.v3+json",
-      Accept: "application/vnd.spNegativeKeyword.v3+json"
-    }
-  });
-
-  return response.data;
-}
-
-async function callAmazonNegativeTarget(input: {
-  accessToken: string;
-  region: AmazonAdsRegion;
-  profileId: string;
-  campaignId: string;
-  adGroupId: string;
-  asin: string;
-}): Promise<unknown> {
-  const body = [
-    {
-      campaignId: input.campaignId,
-      adGroupId: input.adGroupId,
-      state: "enabled",
-      expression: [{ type: "ASIN_SAME_AS", value: input.asin }]
-    }
-  ];
-
-  const response = await axios.post(`${AMAZON_ADS_API_ENDPOINTS[input.region]}/sp/negativeTargets`, body, {
-    headers: {
-      Authorization: `Bearer ${input.accessToken}`,
-      "Amazon-Advertising-API-ClientId": env.AMAZON_ADS_CLIENT_ID ?? "",
-      "Amazon-Advertising-API-Scope": input.profileId,
-      "Content-Type": "application/vnd.spNegativeTargetingClause.v3+json",
-      Accept: "application/vnd.spNegativeTargetingClause.v3+json"
-    }
-  });
-
-  return response.data;
 }
 
 async function recordSafetyAuditEvent(input: {
@@ -269,29 +209,12 @@ export async function executeNegativeAction(input: {
     };
   }
 
-  const context = await loadAmazonExecutionContext(sellerId);
-  const accessToken = await getAmazonAdsAccessToken(context.connectionId);
-
   let amazonResponse: unknown;
 
   try {
     amazonResponse = isProductTarget
-      ? await callAmazonNegativeTarget({
-          accessToken,
-          region: context.region,
-          profileId: context.profileId,
-          campaignId,
-          adGroupId,
-          asin: targetValue
-        })
-      : await callAmazonNegativeKeyword({
-          accessToken,
-          region: context.region,
-          profileId: context.profileId,
-          campaignId,
-          adGroupId,
-          keywordText: targetValue
-        });
+      ? { negativeTargetId: await addNegativeProduct(sellerId, { campaignId, adGroupId, asin: targetValue }) }
+      : { negativeKeywordId: await addNegativeKeyword(sellerId, { campaignId, adGroupId, keywordText: targetValue }) };
   } catch (error) {
     const message = describeAmazonError(error);
     await recordSafetyAuditEvent({

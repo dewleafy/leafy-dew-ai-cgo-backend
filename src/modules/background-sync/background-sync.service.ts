@@ -1,6 +1,7 @@
 import { runLoopCheck } from "../loop/loop.service";
 import { runScheduledWeek } from "../weekly/week.service";
 import { recordPickups } from "../pickup-check/pickup.service";
+import { runAdCare } from "../ad-care/ad-care.service";
 import { runAutoBids } from "../loop/autobid.service";
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
@@ -626,9 +627,10 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const loopSummary = await runScheduledLoopCheck(sellerId);
     const pickupSummary = await recordPickups(sellerId).catch((error) => { logger.warn("Pickup check failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Pickup check skipped."; });
     const weekSummary = await runScheduledWeek(sellerId).catch((error) => { logger.warn("Weekly list failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Weekly list skipped."; });
+    const adCareSummary = await runAdCare(sellerId).catch((error) => { logger.warn("Ad care failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Ad care skipped."; });
     const autoBidSummary = await runScheduledAutoBids(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary} ${pickupSummary} ${weekSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary} ${pickupSummary} ${weekSummary} ${adCareSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
