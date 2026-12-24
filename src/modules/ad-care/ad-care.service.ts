@@ -69,7 +69,7 @@ async function plan(sellerId: string): Promise<{ changes: AnyChange[]; problem: 
 
   const changes: AnyChange[] = planChanges({
     searches, ads,
-    profitByAsin: new Map(card.products.flatMap((p) => (p.asin && p.profitBeforeAds ? [[p.asin, p.profitBeforeAds] as [string, number]] : []))),
+    profitByAsin: new Map(card.products.flatMap((p) => (p.asin && p.adLimit !== null ? [[p.asin, p.adLimit] as [string, number]] : []))),
     soldTerms: new Set(sold.map((r) => String(r.search_term ?? "").trim().toLowerCase())),
     soldAds: new Set(soldAdRows.map((r) => String(r.ad_id)))
   });

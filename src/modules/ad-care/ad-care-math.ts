@@ -1,5 +1,5 @@
 // Rules for automatic ad care. Every change only reduces spend.
-export const RULES = { days: 30, protectDays: 90, minClicks: 30, spendWithoutProfit: 150, perDay: 3, retryDays: 7, maxDataAgeDays: 4 };
+export const RULES = { days: 30, protectDays: 90, minClicks: 30, spendWithoutProfit: 150, minSpend: 60, perDay: 3, retryDays: 7, maxDataAgeDays: 4 };
 
 export type SearchRow = { campaign_id: string | null; ad_group_id: string | null; campaign_name: string | null; search_term: string | null; clicks: number | null; cost: number | string | null; sales: number | string | null; orders: number | null };
 export type AdRow = { ad_id: string | null; ad_group_id: string | null; campaign_name: string | null; advertised_asin: string | null; advertised_sku: string | null; clicks: number | null; cost: number | string | null; sales: number | string | null; orders: number | null };
@@ -14,10 +14,11 @@ const clean = (v: unknown) => String(v ?? "").trim().toLowerCase();
 const OWN_BRAND = /leafy\s*dew|ziro\s*kart|zirokart|leafydew/i;
 const isAsin = (v: string) => /^b0[a-z0-9]{8}$/.test(v);
 
-// What one order earns before ads for the product(s) of an ad group; the fixed limit when unknown.
+// What one order may cost in ads (margin rule) for the product(s) of an ad group; the fixed limit when
+// unknown. Never below minSpend, so nothing is stopped on a few rupees.
 export function spendLimit(asins: Iterable<string>, profitByAsin: Map<string, number>): number {
-  const known = [...asins].map((a) => profitByAsin.get(a) ?? 0).filter((p) => p > 0);
-  return known.length ? Math.max(...known) : RULES.spendWithoutProfit;
+  const known = [...asins].map((a) => profitByAsin.get(a)).filter((p): p is number => p !== undefined);
+  return known.length ? Math.max(...known, RULES.minSpend) : RULES.spendWithoutProfit;
 }
 
 const evidence = (clicks: number, spend: number) => `${clicks} clicks, ₹${Math.round(spend)} spent, no order in ${RULES.days} days`;

@@ -416,6 +416,8 @@ function parseNoteJson<T>(notes: string | null | undefined, label: string, fallb
   }
 }
 
+const PACKAGING_MARK = "Packaging Included: Yes";
+
 function buildCalculationNotes(input: ProductEconomicsInput, calculation: ProductEconomicsCalculation): string | null {
   const lines = [
     cleanText(input.notes),
@@ -453,7 +455,8 @@ function buildCalculationNotes(input: ProductEconomicsInput, calculation: Produc
     calculation.recommendedProfitBand ? `Recommended Profit Band: ${stringifyJson(calculation.recommendedProfitBand)}` : "",
     `Recommended Profit Band Reason: ${calculation.recommendedProfitBandReason}`,
     calculation.approval ? `Profit Band Approval: ${stringifyJson(calculation.approval)}` : "",
-    `Fee Rules Version: ${calculation.feeRulesVersion}`
+    `Fee Rules Version: ${calculation.feeRulesVersion}`,
+    PACKAGING_MARK
   ].filter(Boolean);
 
   return lines.length ? lines.join("\n") : null;
@@ -588,7 +591,8 @@ export function calculateProductEconomics(input: ProductEconomicsInput): Product
   const netProfitBeforeAds =
     netRevenueBeforeGst === null
       ? null
-      : roundTwo(netRevenueBeforeGst - productCost - totalAmazonFees - gstOnAmazonFees - returnReservePerUnit);
+      : roundTwo(netRevenueBeforeGst - productCost - toNumber(input.packagingCost) - totalAmazonFees - gstOnAmazonFees - returnReservePerUnit);
+  // Packaging is kept out of nonAdCost: order and scorecard estimates add it themselves.
   const nonAdCost = roundTwo(productCost + totalAmazonFees + gstOnAmazonFees + returnReservePerUnit);
   // "Real Cash From Amazon Today" vs. true profit - the same distinction proven out in the
   // founder's Excel profit calculator this week: Amazon Settlement is what actually lands in the
@@ -1259,6 +1263,57 @@ export async function saveProductEconomics(rawInput: ProductEconomicsInput): Pro
   });
 
   return safeRow;
+}
+
+// Rows saved before packaging was counted in profit are corrected once. Only the figures that packaging
+// changes are touched, and the mark in the notes stops it happening twice.
+export async function repairPackagingInProfit(sellerId: string): Promise<number> {
+  const { data, error } = await supabase
+    .from("amazon_product_economics")
+    .select("*")
+    .eq("seller_id", sellerId)
+    .gt("packaging_cost", 0)
+    .in("profit_status", ["PASS", "BLOCKED"])
+    .not("notes", "like", `%${PACKAGING_MARK}%`)
+    .limit(500);
+  if (error) throw new Error("Could not load product costs.");
+
+  let fixed = 0;
+  for (const row of (data ?? []) as ProductEconomicsRow[]) {
+    const price = toNumber(row.selling_price);
+    const packaging = toNumber(row.packaging_cost);
+    if (price <= 0 || noteValue(row.notes, "Net Profit Before Ads") === null) continue;
+    const profit = roundTwo(noteNumber(row.notes, "Net Profit Before Ads") - packaging);
+    const requiredProfit = toNumber(row.target_profit);
+    const maxAd = roundTwo(toNumber(row.max_allowable_ad_spend) - packaging);
+    const status: ProductProfitStatus = maxAd <= 0 ? "BLOCKED" : "PASS";
+    const bands = buildProfitBands({ requiredProfit, sellingPrice: price, netProfitBeforeAds: profit });
+    const picked = getRecommendedProfitBand({ sku: cleanText(row.sku), requiredProfit, profitStatus: status, bands });
+    const replaced: Record<string, string> = {
+      "Net Profit Before Ads": String(profit),
+      "Net Profit": String(profit),
+      "Profit Margin Percent": String(roundTwo((profit / price) * 100)),
+      "Profit Bands": stringifyJson(bands),
+      "Recommended Profit Band": picked.recommendedProfitBand ? stringifyJson(picked.recommendedProfitBand) : "",
+      "Recommended Profit Band Reason": picked.recommendedProfitBandReason,
+      "Profit Band Approval": picked.approval ? stringifyJson(picked.approval) : ""
+    };
+    const lines = String(row.notes ?? "").split("\n").map((line) => {
+      const label = line.split(": ")[0];
+      return label in replaced ? (replaced[label] ? `${label}: ${replaced[label]}` : "") : line;
+    }).filter(Boolean);
+    const { error: saveError } = await supabase.from("amazon_product_economics").update({
+      max_allowable_ad_spend: maxAd,
+      break_even_acos: roundTwo((profit / price) * 100),
+      target_acos: floorTwo((maxAd / price) * 100),
+      profit_status: status,
+      notes: [...lines, PACKAGING_MARK].join("\n"),
+      updated_at: new Date().toISOString()
+    }).eq("id", row.id);
+    if (saveError) throw new Error("Could not correct product profit.");
+    fixed += 1;
+  }
+  return fixed;
 }
 
 export async function listProductEconomics(sellerId: string): Promise<SafeProductEconomicsRow[]> {

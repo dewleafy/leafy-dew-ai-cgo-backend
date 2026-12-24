@@ -3,7 +3,7 @@ import { FORMULA_REGISTRY } from "../formulas/formula-registry";
 import { getOrderEconomics } from "../order-economics/order-economics.service";
 import { netRevenueExGst } from "../order-economics/order-profit";
 import { listProductEconomics } from "../product-economics/product-economics.service";
-import { breakEven, MIN_CLICKS_TO_JUDGE, MIN_SETTLED_UNITS, MIN_VISITS_TO_JUDGE, Rate, ratio, safeBid, wilson } from "./scorecard-math";
+import { adAllowance, SELLING_WINDOW_DAYS, breakEven, MIN_CLICKS_TO_JUDGE, MIN_SETTLED_UNITS, MIN_VISITS_TO_JUDGE, Rate, ratio, safeBid, wilson } from "./scorecard-math";
 
 // Profit per unit is learned from settled orders over this many days.
 const PROFIT_WINDOW_DAYS = 90;
@@ -34,6 +34,9 @@ export type ScorecardProduct = {
   breakEvenAcos: number | null;
   breakEvenRoas: number | null;
   safeBid: { bid: number; low: number; high: number } | null;
+  // Margin rule: most to spend on ads for one order. Null when the cost is not known.
+  adLimit: number | null;
+  adStage: "SELLING" | "NEW" | null;
   paidPerClick: number | null;
   verdict: "NEEDS_COST" | "LOSES_BEFORE_ADS" | "ADS_LOSING" | "NOT_BUYING" | "TOO_FEW" | "OK";
   nextStep: string;
@@ -77,12 +80,12 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
   // Sales arrive before visit counts, so a day with no visits is left out of the sales rate.
   const daysWithVisits = new Set(traffic.filter((r) => num(r.sessions) > 0).map((r) => r.snapshot_date));
 
-  type Bucket = { sku: string | null; name: string | null; visits: number; units: number; allUnits: number; allSales: number; impressions: number; clicks: number; adOrders: number; spend: number; adSales: number; settledUnits: number; settledProfit: number; paidUnits: number; paidRevenue: number };
+  type Bucket = { sku: string | null; name: string | null; visits: number; units: number; allUnits: number; allSales: number; impressions: number; clicks: number; adOrders: number; spend: number; adSales: number; settledUnits: number; settledProfit: number; paidUnits: number; paidRevenue: number; recentUnits: number };
   const buckets = new Map<string, Bucket>();
   const bucket = (asin: string): Bucket => {
     let b = buckets.get(asin);
     if (!b) {
-      b = { sku: null, name: null, visits: 0, units: 0, allUnits: 0, allSales: 0, impressions: 0, clicks: 0, adOrders: 0, spend: 0, adSales: 0, settledUnits: 0, settledProfit: 0, paidUnits: 0, paidRevenue: 0 };
+      b = { sku: null, name: null, visits: 0, units: 0, allUnits: 0, allSales: 0, impressions: 0, clicks: 0, adOrders: 0, spend: 0, adSales: 0, settledUnits: 0, settledProfit: 0, paidUnits: 0, paidRevenue: 0, recentUnits: 0 };
       buckets.set(asin, b);
     }
     return b;
@@ -94,6 +97,7 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
     b.sku = r.sku ?? b.sku;
     b.allSales += num(r.ordered_sales);
     b.allUnits += num(r.units_ordered);
+    if (r.snapshot_date >= isoDay(SELLING_WINDOW_DAYS)) b.recentUnits += num(r.units_ordered);
     if (daysWithVisits.has(r.snapshot_date)) {
       b.visits += num(r.sessions);
       b.units += num(r.units_ordered);
@@ -145,7 +149,11 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
     const even = profitBeforeAds !== null && price !== null ? breakEven(profitBeforeAds, price) : null;
     const acos = ratio(b.spend, b.adSales);
     const salesRate = wilson(Math.min(b.units, b.visits), b.visits);
-    const bid = profitBeforeAds !== null ? safeBid(Math.min(b.adOrders, b.clicks), b.clicks, profitBeforeAds) : null;
+    const allowance = profitBeforeAds !== null && price !== null
+      ? adAllowance({ profitBeforeAds, productCost: eco?.landedCost ?? 0, price, unitsInWindow: b.recentUnits })
+      : null;
+    // The safe bid follows the margin rule; break-even is only used when the cost is unknown.
+    const bid = profitBeforeAds !== null ? safeBid(Math.min(b.adOrders, b.clicks), b.clicks, allowance?.limit ?? profitBeforeAds) : null;
     const paid = ratio(b.spend, b.clicks);
     // Ads that spent without any ad sale are losing too, once there are enough clicks to judge.
     const adsLosing = even !== null && b.clicks >= MIN_CLICKS_TO_JUDGE && b.spend > 0 && (acos === null || acos > even.acos);
@@ -178,6 +186,7 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
       acos, roas: ratio(b.adSales, b.spend), tacos: ratio(b.spend, b.allSales),
       profitBeforeAds, price, profitBasis, settledUnits: b.settledUnits,
       breakEvenAcos: even?.acos ?? null, breakEvenRoas: even?.roas ?? null,
+      adLimit: allowance?.limit ?? null, adStage: allowance?.stage ?? null,
       safeBid: bid, paidPerClick: paid === null ? null : r2(paid), verdict, nextStep
     });
   }

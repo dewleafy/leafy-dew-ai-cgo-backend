@@ -70,13 +70,13 @@ export async function candidates(sellerId: string) {
   const usable = [...targets].flatMap(([targetId, t]) => {
     const asins = [...(products.get(t.adGroup) ?? [])];
     const product = asins.length === 1 ? card.products.find((p) => p.asin === asins[0]) : undefined;
-    return t.clicks >= LIMITS.minClicks && product?.profitBeforeAds && product.price ? [{ targetId, t, profit: product.profitBeforeAds, price: product.price }] : [];
+    return t.clicks >= LIMITS.minClicks && product?.profitBeforeAds && product.price ? [{ targetId, t, profit: product.profitBeforeAds, price: product.price, adLimit: product.adLimit }] : [];
   });
   const live = await readTargetBids(sellerId, usable.map((u) => u.targetId));
   return usable.flatMap((u) => {
     const now = live.find((l) => l.targetId === u.targetId);
     if (!now?.enabled) return [];
-    const to = lowerBid({ bid: now.bid, clicks: u.t.clicks, orders: u.t.orders, spend: u.t.spend, sales: u.t.sales, profitPerOrder: u.profit, price: u.price });
+    const to = lowerBid({ bid: now.bid, clicks: u.t.clicks, orders: u.t.orders, spend: u.t.spend, sales: u.t.sales, profitPerOrder: u.profit, price: u.price, adLimit: u.adLimit });
     if (to === null) return [];
     const evidence = `${u.t.clicks} clicks, ${u.t.orders} orders, ₹${Math.round(u.t.spend)} spent, ₹${Math.round(u.t.sales)} sales in ${LIMITS.days} days`;
     return [{ targetId: u.targetId, label: u.t.label, from: now.bid, to, evidence, spend: u.t.spend }];
