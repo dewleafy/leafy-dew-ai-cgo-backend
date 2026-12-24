@@ -33,6 +33,9 @@ type ProductMediaRow = {
   updated_at: string;
 };
 
+const PRODUCT_MEDIA_COLUMNS =
+  "id, seller_id, sku, asin, product_name, main_image_url, image_urls, image_source, image_status, last_image_sync_at, created_at, updated_at";
+
 function toNumberOrNull(value: unknown): number | null {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -173,66 +176,22 @@ async function loadProductMediaForPassports(sellerId: string, rows: ProductPassp
     }
   };
 
-  const [asinResult, skuResult] = await Promise.all([
-    asinKeys.size
-      ? supabase
-          .from("product_media")
-          .select("*")
-          .eq("seller_id", normalizedSellerId)
-          .in("asin", Array.from(asinKeys))
-          .order("updated_at", { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    skuValues.size
-      ? supabase
-          .from("product_media")
-          .select("*")
-          .eq("seller_id", normalizedSellerId)
-          .in("sku", Array.from(skuValues))
-          .order("updated_at", { ascending: false })
-      : Promise.resolve({ data: [], error: null })
-  ]);
-
-  if (asinResult.error) {
-    logProductPassportError("Could not load product_media by ASIN for product passport images.", asinResult.error);
-  } else {
-    addMatchedRows((asinResult.data ?? []) as ProductMediaRow[]);
-  }
-
-  if (skuResult.error) {
-    logProductPassportError("Could not load product_media by SKU for product passport images.", skuResult.error);
-  } else {
-    addMatchedRows((skuResult.data ?? []) as ProductMediaRow[]);
-  }
-
-  const needsNormalizedFallback = rows.some((row) => {
-    const asinKey = normalizeAsin(row.asin);
-    const skuKey = normalizeSkuKey(row.sku);
-    return !Array.from(matchedRows.values()).some((mediaRow) => {
-      const mediaAsinKey = normalizeAsin(mediaRow.asin);
-      const mediaSkuKey = normalizeSkuKey(mediaRow.sku);
-      return (asinKey && mediaAsinKey === asinKey) || (skuKey && mediaSkuKey === skuKey);
-    });
-  });
-
-  if (!needsNormalizedFallback) {
-    return Array.from(matchedRows.values());
-  }
-
+  // One pass over the image table, without catalog_payload (Amazon's raw data, most of its size).
   const pageSize = 1000;
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await supabase
       .from("product_media")
-      .select("*")
+      .select(PRODUCT_MEDIA_COLUMNS)
       .eq("seller_id", normalizedSellerId)
       .order("updated_at", { ascending: false })
       .range(from, from + pageSize - 1);
 
     if (error) {
-      logProductPassportError("Could not load normalized product_media fallback for product passport images.", error);
+      logProductPassportError("Could not load product_media for product passport images.", error);
       break;
     }
 
-    const pageRows = (data ?? []) as ProductMediaRow[];
+    const pageRows = (data ?? []) as unknown as ProductMediaRow[];
     addMatchedRows(pageRows);
 
     if (pageRows.length < pageSize) {

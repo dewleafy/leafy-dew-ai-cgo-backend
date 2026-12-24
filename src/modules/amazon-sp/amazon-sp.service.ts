@@ -1,3 +1,4 @@
+import { passportListingChanges, PassportSnapshot } from "./passport-changes";
 import { uniqueReturns } from "../returns/unique-returns";
 import { logger } from "../../utils/logger";
 import axios from "axios";
@@ -1001,40 +1002,27 @@ export async function syncAmazonSpListings(input: { sellerId: string; reportId?:
   }
 }
 
-async function findProductPassportForListing(
-  sellerId: string,
-  listing: ListingSyncItem
-): Promise<Record<string, unknown> | undefined> {
-  const { data: skuRows, error: skuError } = await supabase
-    .from("product_passports")
-    .select("*")
-    .eq("seller_id", sellerId)
-    .eq("sku", listing.sku)
-    .limit(1);
+const PASSPORT_SNAPSHOT_COLUMNS = "id, sku, asin, product_name, product_type, category, selling_price, status, brand";
 
-  if (skuError) {
-    logSafeAmazonSpError("Could not load product passport by SKU during listing import.", skuError);
-    return undefined;
+// Reads all passports once per sync (small columns only) instead of one full row per listing.
+async function loadPassportSnapshots(sellerId: string): Promise<PassportSnapshot[]> {
+  const all: PassportSnapshot[] = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("product_passports")
+      .select(PASSPORT_SNAPSHOT_COLUMNS)
+      .eq("seller_id", sellerId)
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) {
+      // Stop here: carrying on would create a second copy of products that already exist.
+      logSafeAmazonSpError("Could not load product passports during listing import.", error);
+      throw new Error("Could not load product passports during listing import.");
+    }
+    all.push(...((data ?? []) as PassportSnapshot[]));
+    if ((data ?? []).length < pageSize) return all;
   }
-
-  const skuMatch = Array.isArray(skuRows) ? skuRows[0] as Record<string, unknown> | undefined : undefined;
-  if (skuMatch || !listing.asin) {
-    return skuMatch;
-  }
-
-  const { data: asinRows, error: asinError } = await supabase
-    .from("product_passports")
-    .select("*")
-    .eq("seller_id", sellerId)
-    .eq("asin", listing.asin)
-    .limit(1);
-
-  if (asinError) {
-    logSafeAmazonSpError("Could not load product passport by ASIN during listing import.", asinError);
-    return undefined;
-  }
-
-  return Array.isArray(asinRows) ? asinRows[0] as Record<string, unknown> | undefined : undefined;
 }
 
 // Real fix for a long-documented bug: this sync used to hardcode brand: "Leafy Dew" on every
@@ -1057,68 +1045,58 @@ function resolveBrandForListing(sku: string | null | undefined, productName: str
 async function upsertProductPassportsFromListings(sellerId: string, listings: ListingSyncItem[]): Promise<{ inserted: number; updated: number }> {
   let inserted = 0;
   let updated = 0;
+  if (listings.length === 0) return { inserted, updated };
+
+  const bySku = new Map<string, PassportSnapshot>();
+  const byAsin = new Map<string, PassportSnapshot>();
+  const remember = (row: PassportSnapshot) => {
+    if (row.sku && !bySku.has(row.sku)) bySku.set(row.sku, row);
+    if (row.asin && !byAsin.has(row.asin)) byAsin.set(row.asin, row);
+  };
+  (await loadPassportSnapshots(sellerId)).forEach(remember);
 
   for (const listing of listings) {
-    const existing = await findProductPassportForListing(sellerId, listing);
+    const existing = (listing.sku ? bySku.get(listing.sku) : undefined) ?? (listing.asin ? byAsin.get(listing.asin) : undefined);
     const status = listingLooksActive(listing.listingStatus) ? "ACTIVE" : "NEEDS_REVIEW";
     const resolvedBrand = resolveBrandForListing(listing.sku, listing.productName);
 
     if (existing) {
-      const updateRow: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (!existing.sku && listing.sku) updateRow.sku = listing.sku;
-      // ASIN: always refresh from Amazon's current listings report, the same way
-      // product_name/product_type/price/status/brand already do below. This used to only
-      // backfill the ASIN when the stored value was empty, which let a Product Passport's
-      // ASIN go stale forever once set. findProductPassportForListing() matches this row by
-      // SKU, and Amazon does sometimes attach a new ASIN to an existing SKU over time (a
-      // relist or catalog merge) — so this SKU's own passport row should track whichever
-      // ASIN Amazon currently reports as live for it, not whichever ASIN happened to be
-      // captured the first time this SKU was synced. (First surfaced on SKU DV-R5TL-79KT:
-      // the passport stayed stuck on ASIN B0HFWSFSL1 while Amazon's own listing had already
-      // moved on to B0HJJJ5DN3, and every daily sync kept silently failing to notice.)
-      if (listing.asin && existing.asin !== listing.asin) updateRow.asin = listing.asin;
-      // Always refresh these from Amazon's current listings report — this runs
-      // automatically in the background now, so a founder never clicks a button to
-      // "confirm" it's really time to trust Amazon's data. Only skip overwriting a
-      // manually-set product name if Amazon's report doesn't have one at all.
-      if (listing.productName) updateRow.product_name = listing.productName;
-      if (listing.productType) {
-        updateRow.product_type = listing.productType;
-        updateRow.category = listing.productType;
-      }
-      if (listing.price !== null && listing.price !== undefined) updateRow.selling_price = listing.price;
-      if (existing.status === "DRAFT" || existing.status !== status) updateRow.status = status;
-      // Self-heal a mislabeled brand from the old hardcoded-"Leafy Dew" bug, or fill it in if
-      // it was ever left blank. Never overwrites a brand a founder may have manually corrected
-      // to something outside the known set (only corrects towards a brand we can detect).
-      if (existing.brand !== resolvedBrand && (!existing.brand || KNOWN_SECONDARY_BRANDS.some((b) => b.brandName === resolvedBrand))) {
-        updateRow.brand = resolvedBrand;
-      }
-
-      if (Object.keys(updateRow).length > 1) {
-        const { error } = await supabase.from("product_passports").update(updateRow).eq("id", existing.id);
-        if (error) logSafeAmazonSpError("Could not update product passport from Amazon listing.", error);
-        else updated += 1;
+      const brand = { name: resolvedBrand, isSecondary: KNOWN_SECONDARY_BRANDS.some((b) => b.brandName === resolvedBrand) };
+      const changes = passportListingChanges(existing, listing, brand, status);
+      if (Object.keys(changes).length === 0) continue;
+      const { error } = await supabase
+        .from("product_passports")
+        .update({ ...changes, updated_at: new Date().toISOString() })
+        .eq("id", existing.id);
+      if (error) logSafeAmazonSpError("Could not update product passport from Amazon listing.", error);
+      else {
+        updated += 1;
+        Object.assign(existing, changes);
       }
       continue;
     }
 
-    const { error } = await supabase.from("product_passports").insert({
-      seller_id: sellerId,
-      sku: listing.sku,
-      asin: listing.asin,
-      product_name: listing.productName ?? listing.sku,
-      brand: resolvedBrand,
-      category: listing.productType,
-      product_type: listing.productType,
-      selling_price: listing.price,
-      status
-    });
+    const { data, error } = await supabase
+      .from("product_passports")
+      .insert({
+        seller_id: sellerId,
+        sku: listing.sku,
+        asin: listing.asin,
+        product_name: listing.productName ?? listing.sku,
+        brand: resolvedBrand,
+        category: listing.productType,
+        product_type: listing.productType,
+        selling_price: listing.price,
+        status
+      })
+      .select(PASSPORT_SNAPSHOT_COLUMNS)
+      .single<PassportSnapshot>();
 
     if (error) {
       logSafeAmazonSpError("Could not create product passport from Amazon listing.", error);
     } else {
       inserted += 1;
+      if (data) remember(data);
     }
   }
 
