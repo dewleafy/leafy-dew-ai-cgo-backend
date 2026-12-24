@@ -34,7 +34,8 @@
     "test:pickup": "tsx scripts/pickup.test.ts",
     "test:week": "tsx scripts/week.test.ts",
     "test:egress": "tsx scripts/egress.test.ts",
-    "test:ad-care": "tsx scripts/ad-care.test.ts"
+    "test:ad-care": "tsx scripts/ad-care.test.ts",
+    "test:recovery": "tsx scripts/recovery.test.ts"
   },
   "keywords": [
     "amazon-sp-api",

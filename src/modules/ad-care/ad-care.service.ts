@@ -157,6 +157,22 @@ export async function runAdCare(sellerId: string): Promise<string> {
   return `Ad care: ${done} change(s) made${failed ? `, ${failed} refused` : ""}.`;
 }
 
+// What happened in the week after an ad was paused, against the week before.
+async function followUps(sellerId: string, log: Event[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const due = log.filter((e) => e.event_type === "CHANGED" && e.metadata.kind === "PAUSE_AD" && e.metadata.asin && Date.now() - Date.parse(e.created_at) >= 8 * 86400000);
+  for (const e of due.slice(0, 10)) {
+    const day = (offset: number) => indiaDay(new Date(Date.parse(e.created_at) + offset * 86400000));
+    const { data, error } = await supabase.from("amazon_sp_sales_traffic").select("snapshot_date, sessions, units_ordered").eq("seller_id", sellerId).eq("child_asin", (e.metadata as { asin: string }).asin).gte("snapshot_date", day(-7)).lte("snapshot_date", day(7));
+    if (error) continue;
+    const sum = (from: string, to: string) => (data ?? []).filter((r) => r.snapshot_date >= from && r.snapshot_date <= to).reduce((a, r) => ({ visits: a.visits + Number(r.sessions ?? 0), units: a.units + Number(r.units_ordered ?? 0) }), { visits: 0, units: 0 });
+    const before = sum(day(-7), day(-1));
+    const after = sum(day(1), day(7));
+    out.set(e.id, `Week before: ${before.units} sold, ${before.visits} visits. Week after: ${after.units} sold, ${after.visits} visits.`);
+  }
+  return out;
+}
+
 export async function getAdCare(sellerId: string, withPreview: boolean) {
   const row = await findRow(sellerId);
   const [live, log] = await Promise.all([ppcLiveOn(sellerId), row ? events(sellerId, row.id) : Promise.resolve([] as Event[])]);
@@ -173,9 +189,10 @@ export async function getAdCare(sellerId: string, withPreview: boolean) {
       problem = "The preview could not be prepared just now.";
     }
   }
+  const after = await followUps(sellerId, log);
   return {
     on: Boolean(row?.on) && live, perDay: RULES.perDay, preview, problem,
-    changes: log.slice(0, 30).map((e) => ({ id: e.id, status: e.event_type, date: indiaDay(new Date(e.created_at)), label: e.metadata.label, evidence: e.metadata.evidence, problem: e.metadata.problem ?? "" }))
+    changes: log.slice(0, 30).map((e) => ({ id: e.id, status: e.event_type, date: indiaDay(new Date(e.created_at)), label: e.metadata.label, evidence: e.metadata.evidence, problem: e.metadata.problem ?? "", followUp: after.get(e.id) ?? "" }))
   };
 }
 
