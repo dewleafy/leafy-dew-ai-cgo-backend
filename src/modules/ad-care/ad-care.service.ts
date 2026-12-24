@@ -83,7 +83,8 @@ async function plan(sellerId: string): Promise<{ changes: AnyChange[]; problem: 
     logger.warn("Ad care could not read bids.", { message: error instanceof Error ? error.message : "unknown" });
     problem = "Current bids could not be read from Amazon just now.";
   }
-  return { changes, problem };
+  // Biggest spend first, whatever the kind of change.
+  return { changes: changes.sort((a, b) => b.spend - a.spend), problem };
 }
 
 // Not repeated once done or undone by the owner; a failed one waits a week.
