@@ -1,7 +1,7 @@
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
 import { getAdRules, type AdRules } from "./money.service";
-import { buildRecoveryPlans, loadRecoveryInputs, type RecoveryPlan } from "./recovery";
+import { buildRecoveryPlans, loadRecoveryInputs, MIN_STOCK_TO_START, type RecoveryPlan } from "./recovery";
 
 // Sales recovery engine. Runs by itself once a day. It opens a plan for a product that is not selling,
 // checks it on day 2, 4 and 7, moves to the next step when the first one is not working, and closes it.
@@ -11,7 +11,10 @@ export const RECOVERY_MODE: "TRIAL" | "LIVE" = "TRIAL";
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE = 10;
 const MAX_NEW_PER_DAY = 5;
-const MIN_STOCK_TO_START = 5;
+// Early warnings and stopped sellers may go past the usual limit, so they are never left waiting.
+const MAX_URGENT_EXTRA = 3;
+// A closed plan is not opened again straight away.
+const REOPEN_AFTER_DAYS = 14;
 const RUN_GAP_MS = 20 * 60 * 60 * 1000;
 
 export type Baseline = { adImprPerDay: number; adClicksPerDay: number; adCostPerDay: number };
@@ -111,14 +114,18 @@ export async function runSalesRecoveryCycle(sellerId: string, force = false): Pr
   // 2. open new plans (limited per day and in total)
   const stillActive = plans.length - closed;
   const room = Math.max(0, Math.min(MAX_NEW_PER_DAY, MAX_ACTIVE - stillActive));
-  if (room > 0) {
+  const urgentRoom = Math.max(0, Math.min(MAX_NEW_PER_DAY, MAX_ACTIVE + MAX_URGENT_EXTRA - stillActive));
+  if (urgentRoom > 0) {
     const inputs = await loadRecoveryInputs(sellerId);
     const bySku = new Map(inputs.map((i) => [i.sku, i]));
     const candidates = buildRecoveryPlans(inputs, rules);
     const activeSkus = new Set(plans.filter((p) => !["SUCCEEDED", "FAILED"].includes(p.status)).map((p) => p.sku));
+    const { data: recent } = await supabase.from("sales_recovery_plans").select("sku").eq("seller_id", sellerId).neq("status", "ACTIVE").gte("closed_at", new Date(Date.now() - REOPEN_AFTER_DAYS * DAY).toISOString());
+    for (const r of (recent ?? []) as Array<{ sku: string }>) activeSkus.add(r.sku);
     for (const c of candidates) {
-      if (opened >= room) break;
+      if (opened >= urgentRoom) break;
       const i = bySku.get(c.sku);
+      if (opened >= room && c.case !== "FADING" && c.case !== "STOPPED_SELLING") continue;
       if (!i || activeSkus.has(c.sku) || (i.quantity ?? 0) < MIN_STOCK_TO_START) continue;
       const { data: ins, error } = await supabase.from("sales_recovery_plans").insert({
         seller_id: sellerId, sku: c.sku, name: c.name, case_type: c.case, mode: RECOVERY_MODE,

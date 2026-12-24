@@ -6,7 +6,7 @@ export type AdRow = { ad_id: string | null; ad_group_id: string | null; campaign
 
 type Common = { key: string; label: string; evidence: string; spend: number };
 export type BlockChange = Common & { kind: "NEGATIVE_KEYWORD" | "NEGATIVE_PRODUCT"; campaignId: string; adGroupId: string; value: string };
-export type PauseChange = Common & { kind: "PAUSE_AD"; adId: string };
+export type PauseChange = Common & { kind: "PAUSE_AD"; adId: string; sku: string | null; asin: string | null };
 export type Change = BlockChange | PauseChange;
 
 const num = (v: unknown) => Number(v ?? 0) || 0;
@@ -67,7 +67,7 @@ export function planChanges(input: { searches: SearchRow[]; ads: AdRow[]; profit
     if (t.orders > 0 || t.sales > 0 || t.clicks < RULES.minClicks || input.soldAds.has(adId)) continue;
     if (t.spend < spendLimit(t.row.advertised_asin ? [t.row.advertised_asin] : [], input.profitByAsin)) continue;
     changes.push({
-      kind: "PAUSE_AD", key: `ad|${adId}`, adId, spend: t.spend,
+      kind: "PAUSE_AD", key: `ad|${adId}`, adId, sku: t.row.advertised_sku, asin: t.row.advertised_asin, spend: t.spend,
       label: `Pause the ad for ${t.row.advertised_sku ?? t.row.advertised_asin} in ${t.row.campaign_name ?? "campaign"}`,
       evidence: evidence(t.clicks, t.spend)
     });
