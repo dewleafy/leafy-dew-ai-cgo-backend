@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
+import { getAdCare, setAdCare, undoAdCare } from "../ad-care/ad-care.service";
 import { getAutoStatus, setAuto, undoAutoBid } from "./autobid.service";
 import { actOnItem, getWeek } from "../weekly/week.service";
 import { checkPickups } from "../pickup-check/pickup.service";
@@ -33,6 +34,14 @@ loopRouter.post("/auto", handle((req) => {
   return setAuto(seller(req), { reviewed: body.reviewed === true, switchedOn: typeof body.switchedOn === "boolean" ? body.switchedOn : undefined });
 }));
 loopRouter.post("/auto/:id/undo", handle((req) => undoAutoBid(seller(req), String(req.params.id))));
+loopRouter.get("/adcare", handle((req) => getAdCare(seller(req), req.query.preview === "1")));
+loopRouter.post("/adcare", handle(async (req) => {
+  const on = (req.body as { switchedOn?: unknown })?.switchedOn;
+  if (typeof on !== "boolean") throw new LoopError(400, "Say on or off.");
+  await setAdCare(seller(req), on);
+  return getAdCare(seller(req), false);
+}));
+loopRouter.post("/adcare/:id/undo", handle((req) => undoAdCare(seller(req), String(req.params.id))));
 loopRouter.get("/pickups", handle((req) => checkPickups(seller(req))));
 loopRouter.get("/week", handle((req) => getWeek(seller(req))));
 loopRouter.post("/week/act", handle((req) => {

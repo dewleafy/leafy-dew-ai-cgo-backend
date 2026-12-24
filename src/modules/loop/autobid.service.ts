@@ -44,7 +44,7 @@ async function locks(sellerId: string, settings: Settings): Promise<Locks> {
 }
 
 // Targets that are losing money, with the lower bid the rules allow. Reads Amazon; changes nothing.
-async function candidates(sellerId: string) {
+export async function candidates(sellerId: string) {
   const since = indiaDay(new Date(Date.now() - LIMITS.days * 86400000));
   const [terms, ads, card] = await Promise.all([
     supabase.from("amazon_ads_search_term_daily_metrics").select("keyword_id, targeting, ad_group_id, campaign_name, clicks, cost, sales, orders").eq("seller_id", sellerId).gte("report_date", since).limit(5000),
@@ -126,6 +126,9 @@ const mark = (eventId: string, type: string) => supabase.from("experiment_events
 
 // Runs with the background sync. Does nothing at all unless every lock is open.
 export async function runAutoBids(sellerId: string): Promise<string> {
+  // Automatic ad care lowers bids itself; two steps must never change the same bid.
+  const care = await supabase.from("experiments").select("before_metrics").eq("seller_id", sellerId).eq("engine_key", "AD_CARE").limit(1);
+  if ((care.data?.[0]?.before_metrics as { switchedOn?: boolean } | undefined)?.switchedOn) return "Automatic bids: handled by ad care.";
   const row = await findRow(sellerId);
   if (!row?.settings.switchedOn) return "Automatic bids: off.";
   if (!allOpen(await locks(sellerId, row.settings))) return "Automatic bids: locked.";
