@@ -64,12 +64,16 @@ async function addEvent(sellerId: string, experimentId: string, eventType: strin
 }
 
 // The person says they made a suggested change. The numbers before it are saved, so it can be checked and undone.
-export async function startTest(sellerId: string, input: { asin: string; kind: string; changed: string; previous: string }): Promise<void> {
+// For a change the app prepared itself, when there is no matching suggestion to take the pass mark from.
+export type OwnChange = { sku: string | null; problem: string; action: string; passMark: string; days: number; previousBullets?: string };
+
+export async function startTest(sellerId: string, input: { asin: string; kind: string; changed: string; previous: string; own?: OwnChange }): Promise<void> {
   const changed = input.changed.trim().slice(0, 500);
   const previous = input.previous.trim().slice(0, 1000);
   if (!changed || !previous) throw new LoopError(400, "Write what you changed and what was there before.");
   const decisions = await getDecisions(sellerId);
-  const proposal = decisions.proposals.find((p) => p.asin === input.asin && p.kind === input.kind && p.needed);
+  const found = decisions.proposals.find((p) => p.asin === input.asin && p.kind === input.kind && p.needed);
+  const proposal = found ?? (input.own ? { ...input.own, productName: null, needed: null } : null);
   if (!proposal) throw new LoopError(400, "This suggestion is no longer current. Reload the page.");
   if ((await readTests(sellerId)).some((t) => t.asin === input.asin && t.status === "RUNNING")) {
     throw new LoopError(409, "This product already has a change being tested. One change at a time.");
@@ -83,7 +87,7 @@ export async function startTest(sellerId: string, input: { asin: string; kind: s
     name: `${proposal.problem}: ${proposal.productName ?? input.asin}`.slice(0, 200), experiment_name: proposal.problem,
     asin: input.asin, sku: proposal.sku, hypothesis: proposal.action, status: "RUNNING",
     start_date: today, end_date: addDays(today, proposal.days ?? 14),
-    before_metrics: { ...before, kind: input.kind, changed, previous, profitBeforeAds: history.profit.get(input.asin) ?? null, breakEvenAcos: history.breakEven.get(input.asin) ?? null },
+    before_metrics: { ...before, kind: input.kind, changed, previous, previousBullets: input.own?.previousBullets, profitBeforeAds: history.profit.get(input.asin) ?? null, breakEvenAcos: history.breakEven.get(input.asin) ?? null },
     target_metrics: { passMark: proposal.passMark, needed: proposal.needed }
   }).select("id").single();
   if (error || !data) throw new Error("Could not start the test.");

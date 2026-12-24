@@ -9,6 +9,7 @@ import { getSafetyControlSettings } from "../safety-control/safety-control.servi
 import { getDecisions } from "../scorecard/decide.service";
 import { listSocialDrafts, updateSocialDraft } from "../social-drafts/social-drafts.service";
 import { writeNextDrafts } from "../social-writer/social-writer.service";
+import { checkDraftText } from "../listing-compliance/draft-checks";
 import { MAX_FAILURES, pickItems, reviewStart } from "./week-math";
 
 // One short list a week. Nothing is sent anywhere until the owner presses a button on an item.
@@ -29,6 +30,9 @@ export type Item = {
   sku?: string;
   kind?: string;
   draftId?: string;
+  bulletsDraftId?: string;
+  oldBullets?: string;
+  newBullets?: string;
   testId?: string;
   postIds?: string[];
   oldText?: string;
@@ -46,7 +50,7 @@ async function liveListings(sellerId: string): Promise<boolean> {
 async function testMeta(sellerId: string) {
   const { data, error } = await supabase.from("experiments").select("id, asin, sku, result_status, before_metrics, after_metrics").eq("seller_id", sellerId).eq("engine_key", "P4_LOOP").order("created_at", { ascending: false }).limit(200);
   if (error) throw new Error("Could not load your tests.");
-  return (data ?? []) as Array<{ id: string; asin: string; sku: string | null; result_status: string | null; before_metrics: { kind: string; changed: string; previous: string; applied?: boolean }; after_metrics: { undone?: boolean } | null }>;
+  return (data ?? []) as Array<{ id: string; asin: string; sku: string | null; result_status: string | null; before_metrics: { kind: string; changed: string; previous: string; applied?: boolean; previousBullets?: string }; after_metrics: { undone?: boolean } | null }>;
 }
 
 async function newTitle(sellerId: string, sku: string) {
@@ -68,11 +72,13 @@ async function build(sellerId: string): Promise<Item[]> {
   // 1. Changes that made things worse come first.
   for (const t of tests.filter((x) => x.status === "COMPLETED" && x.result === "LOST" && !x.undone)) {
     const m = meta.find((x) => x.id === t.id);
-    const app = Boolean(m?.before_metrics.applied) && live;
+    // An old text that fails today's checks (such as a long title) cannot be sent; the owner puts it back.
+    const sendable = !checkDraftText({ draftType: "TITLE", text: m?.before_metrics.previous }).some((f) => f.severity === "BLOCKER");
+    const app = Boolean(m?.before_metrics.applied) && live && sendable;
     items.push({
       key: `undo:${t.id}`, mode: app ? "APP" : "YOU", type: "UNDO", testId: t.id, asin: t.asin, sku: t.sku ?? undefined, rank: 1e12, status: "OPEN",
       title: `Put it back: ${t.name}`, why: t.summary ?? "The change did not work.", what: `Put back what was there before: ${t.previous}`,
-      button: app ? "Approve: app puts it back" : "I put it back", oldText: t.changed, newText: t.previous
+      button: app ? "Approve: app puts it back" : "I put it back", oldText: t.changed, newText: t.previous, newBullets: m?.before_metrics.previousBullets
     });
   }
 
@@ -142,6 +148,27 @@ async function make(sellerId: string, start: Date): Promise<Snapshot> {
   return made;
 }
 
+// Products that already have a new title waiting in this week's list.
+export async function listingBusyAsins(sellerId: string): Promise<string[]> {
+  return (await current(sellerId)).items.filter((i) => i.type === "TITLE" || i.type === "UNDO").map((i) => String(i.asin));
+}
+
+// Adds prepared listing changes to this week's list: still at most five open, one change per product.
+export async function addListingItems(sellerId: string, added: Item[]): Promise<void> {
+  await current(sellerId);
+  const week = await stored(sellerId, reviewStart(new Date()));
+  if (!week) return;
+  const finished = week.items.filter((i) => i.status !== "OPEN");
+  const open = pickItems([...week.items.filter((i) => i.status === "OPEN"), ...added.filter((a) => !week.items.some((i) => i.key === a.key))]);
+  await save(week.id, [...open, ...finished]);
+}
+
+// Wording follows the switch as it is now, not as it was when the item was written.
+function asShown(item: Item, live: boolean): Item {
+  if (item.type !== "TITLE") return item;
+  return { ...item, mode: live ? "APP" : "YOU", what: live ? "The app sends the new text to Amazon." : "Copy the new text into Seller Central.", button: live ? "Approve: app changes it" : "I changed it" };
+}
+
 async function current(sellerId: string): Promise<Snapshot> {
   const start = reviewStart(new Date());
   const found = await stored(sellerId, start);
@@ -154,7 +181,7 @@ export async function getWeek(sellerId: string) {
   const week = await current(sellerId);
   const [live, tests] = await Promise.all([liveListings(sellerId), checkTests(sellerId)]);
   return {
-    from: week.start.toISOString(), nextReview: new Date(week.start.getTime() + 7 * 86400000).toISOString(), liveListings: live, items: week.items,
+    from: week.start.toISOString(), nextReview: new Date(week.start.getTime() + 7 * 86400000).toISOString(), liveListings: live, items: week.items.map((i) => (i.status === "OPEN" ? asShown(i, live) : i)),
     testsRunning: tests.filter((t) => t.status === "RUNNING").length,
     worked: tests.filter((t) => t.result === "WON").length,
     failed: tests.filter((t) => t.result === "LOST").length
@@ -176,7 +203,7 @@ export async function actOnItem(sellerId: string, key: string, action: "approve"
     const item = week.items.find((i) => i.key === key);
     if (!item || item.status !== "OPEN") throw new LoopError(404, "This item is no longer waiting.");
     let note = "Skipped.";
-    if (action === "approve") note = await carryOut(sellerId, item, previous.trim());
+    if (action === "approve") note = await carryOut(sellerId, asShown(item, await liveListings(sellerId)), previous.trim());
     item.status = action === "approve" ? "DONE" : "SKIPPED";
     item.note = note;
     await save(week.id, week.items);
@@ -191,21 +218,37 @@ async function markApplied(sellerId: string, asin: string): Promise<void> {
   if (test) await supabase.from("experiments").update({ before_metrics: { ...test.before_metrics, applied: true } }).eq("id", test.id);
 }
 
+async function sendDraft(sellerId: string, draftId: string): Promise<void> {
+  if (!(await liveListings(sellerId))) throw new LoopError(400, "Listing Content Live Execution is OFF, so the app cannot change the listing.");
+  const { actionId } = await createActionForListingDraft(draftId);
+  const result = await executeListingContentAction({ sellerId, actionId, actor: "founder" });
+  if (result.mode !== "EXECUTED") throw new LoopError(400, result.message);
+}
+
 async function carryOut(sellerId: string, item: Item, previous: string): Promise<string> {
   if (item.type === "POSTS") {
     for (const id of item.postIds ?? []) await updateSocialDraft(id, { status: "APPROVED" });
     return "Posts approved.";
   }
   if (item.type === "TITLE") {
+    // Checked before sending, so nothing reaches Amazon that could not then be measured.
+    if ((await checkTests(sellerId)).some((t) => t.asin === item.asin && t.status === "RUNNING")) throw new LoopError(409, "This product already has a change being tested. One change at a time.");
+    let bullets = Boolean(item.bulletsDraftId);
+    let warning = "";
     if (item.mode === "APP") {
-      if (!(await liveListings(sellerId))) throw new LoopError(400, "Listing Content Live Execution is OFF, so the app cannot change the listing.");
-      const { actionId } = await createActionForListingDraft(item.draftId as string);
-      const result = await executeListingContentAction({ sellerId, actionId, actor: "founder" });
-      if (result.mode !== "EXECUTED") throw new LoopError(400, result.message);
+      await sendDraft(sellerId, item.draftId as string);
+      if (item.bulletsDraftId) {
+        // The title is already live, so a refusal here is reported, not thrown.
+        try { await sendDraft(sellerId, item.bulletsDraftId); }
+        catch (error) { bullets = false; warning = ` The bullet points were not sent: ${error instanceof Error ? error.message : "unknown reason"}`; }
+      }
     }
-    await startTest(sellerId, { asin: item.asin as string, kind: item.kind as string, changed: `New title: ${item.newText}`, previous: item.oldText as string });
+    await startTest(sellerId, {
+      asin: item.asin as string, kind: item.kind as string, changed: `New title: ${item.newText}`, previous: item.oldText as string,
+      own: { sku: item.sku ?? null, problem: "New title", action: "New title and bullet points", passMark: "Sales rate does not fall.", days: 28, previousBullets: bullets ? item.oldBullets : undefined }
+    });
     if (item.mode === "APP") await markApplied(sellerId, item.asin as string);
-    return item.mode === "APP" ? "Sent to Amazon. Being measured now." : "Recorded. Being measured now.";
+    return (item.mode === "APP" ? "Sent to Amazon. Being measured now." : "Recorded. Being measured now.") + warning;
   }
   if (item.type === "TEST") {
     if (!previous) throw new LoopError(400, "Write what was there before, so it can be put back.");
@@ -224,8 +267,23 @@ async function carryOut(sellerId: string, item: Item, previous: string): Promise
       const result = await executeListingContentAction({ sellerId, actionId: row.id, actor: "founder" });
       if (result.mode !== "EXECUTED") throw new LoopError(400, result.message);
     }
+    let warning = "";
+    if (item.mode === "APP" && item.newBullets) {
+      try {
+        const { row } = await ensureActionLedgerAction({
+          sellerId, source: "LISTING_DRAFT_SYSTEM", sourceId: `undo-bullets:${item.testId}`, actionType: "LISTING_BULLETS_DRAFT_REVIEW", entityType: "SKU", entityId: item.sku as string,
+          sku: item.sku, asin: item.asin, title: "Put the old bullet points back", summary: item.why, recommendedAction: "REVIEW_LISTING_DRAFT", riskLevel: "LOW", confidenceLabel: "HIGH",
+          approvalTier: "TIER_2", requiresApproval: true, state: "WAITING_FOR_APPROVAL", approvalStatus: "PENDING",
+          payload: { draftType: "BULLETS", proposedValue: item.newBullets }, evidence: { testId: item.testId }, guardrails: {}
+        });
+        const result = await executeListingContentAction({ sellerId, actionId: row.id, actor: "founder" });
+        if (result.mode !== "EXECUTED") warning = ` The old bullet points were not sent: ${result.message}`;
+      } catch (error) {
+        warning = ` The old bullet points were not sent: ${error instanceof Error ? error.message : "unknown reason"}`;
+      }
+    }
     await closeTest(sellerId, item.testId as string);
-    return "Put back.";
+    return `Put back.${warning}`;
   }
   return "Done.";
 }

@@ -3,6 +3,7 @@ import { asyncHandler } from "../../utils/async-handler";
 import { getAdCare, setAdCare, undoAdCare } from "../ad-care/ad-care.service";
 import { getAutoStatus, setAuto, undoAutoBid } from "./autobid.service";
 import { actOnItem, getWeek } from "../weekly/week.service";
+import { getPrepare, setPrepare } from "../weekly/prepare.service";
 import { checkPickups } from "../pickup-check/pickup.service";
 import { checkTests, closeTest, LoopError, recordTrial, reviewTrialEntry, startTest } from "./loop.service";
 
@@ -42,6 +43,13 @@ loopRouter.post("/adcare", handle(async (req) => {
   return getAdCare(seller(req), false);
 }));
 loopRouter.post("/adcare/:id/undo", handle((req) => undoAdCare(seller(req), String(req.params.id))));
+loopRouter.get("/prepare", handle((req) => getPrepare(seller(req))));
+loopRouter.post("/prepare", handle(async (req) => {
+  const on = (req.body as { switchedOn?: unknown })?.switchedOn;
+  if (typeof on !== "boolean") throw new LoopError(400, "Say on or off.");
+  await setPrepare(seller(req), on);
+  return getPrepare(seller(req));
+}));
 loopRouter.get("/pickups", handle((req) => checkPickups(seller(req))));
 loopRouter.get("/week", handle((req) => getWeek(seller(req))));
 loopRouter.post("/week/act", handle((req) => {

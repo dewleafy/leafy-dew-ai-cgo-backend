@@ -23,3 +23,16 @@ export function pickItems<T extends Ranked>(items: T[], max = MAX_ITEMS): T[] {
     return true;
   }).slice(0, max);
 }
+
+export const REWRITES_PER_WEEK = 3;
+export const TITLE_LIMIT = 75;
+
+export type Candidate = { asin: string; sku: string; title: string; visits: number; searches: boolean };
+
+// Which products get new text this week: the most visited ones whose title is too long or that have
+// buyer searches to use, leaving out products with a change already being measured or waiting.
+export function pickForRewrite(all: Candidate[], busy: Set<string>): Candidate[] {
+  return all
+    .filter((c) => !busy.has(c.asin) && (c.title.length > TITLE_LIMIT || c.searches))
+    .sort((a, b) => b.visits - a.visits);
+}

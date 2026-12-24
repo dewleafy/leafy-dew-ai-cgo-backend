@@ -890,7 +890,7 @@ export async function createActionForListingDraft(draftId: string): Promise<{ ro
   return { row: toSafeDraft(updated), actionCreated: ensured.created, actionId: ensured.row.id };
 }
 
-export async function generateListingDrafts(sellerIdInput: string, options?: { sku?: string | null; rewrite?: boolean }): Promise<ListingDraftGenerateResult> {
+export async function generateListingDrafts(sellerIdInput: string, options?: { sku?: string | null; rewrite?: boolean; types?: ListingDraftType[] }): Promise<ListingDraftGenerateResult> {
   const sellerId = cleanText(sellerIdInput) ?? "default";
   const skuFilter = normalizeKey(options?.sku ?? null);
   const allProducts = await loadProductContexts(sellerId);
@@ -953,7 +953,7 @@ export async function generateListingDrafts(sellerIdInput: string, options?: { s
 
     if (rewrite) {
       for (const draftType of draftTypesToCheck) {
-        if (!["TITLE", "BULLETS", "DESCRIPTION"].includes(draftType)) skipTypes.add(draftType);
+        if (!(options?.types ?? ["TITLE", "BULLETS", "DESCRIPTION"]).includes(draftType)) skipTypes.add(draftType);
       }
     }
     const built = await buildCandidates(product, aiState, skipTypes, factsHash, rewrite);
