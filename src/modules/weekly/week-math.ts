@@ -36,3 +36,17 @@ export function pickForRewrite(all: Candidate[], busy: Set<string>): Candidate[]
     .filter((c) => !busy.has(c.asin) && (c.title.length > TITLE_LIMIT || c.searches))
     .sort((a, b) => b.visits - a.visits);
 }
+
+export const MAX_URGENT = 3;
+
+export type Slow = { sku: string; asin: string | null; name: string; case: string; headline: string; problems: string[]; step: string; quantity: number | null; gaveUp?: string };
+
+// Which slow products go on the owner's list: falling views first, then stopped sellers, then
+// products whose seven-day recovery plan ended with no order.
+export function pickUrgent(all: Slow[], busy: Set<string>, max = MAX_URGENT): Slow[] {
+  const rank = (s: Slow) => (s.case === "FADING" ? 3 : s.case === "STOPPED_SELLING" ? 2 : s.gaveUp ? 1 : 0);
+  return all
+    .filter((s) => rank(s) > 0 && (s.quantity ?? 0) >= 2 && !busy.has(s.sku) && !(s.asin && busy.has(s.asin)))
+    .sort((a, b) => rank(b) - rank(a))
+    .slice(0, max);
+}

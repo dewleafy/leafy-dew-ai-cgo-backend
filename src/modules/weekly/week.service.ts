@@ -10,7 +10,9 @@ import { getDecisions } from "../scorecard/decide.service";
 import { listSocialDrafts, updateSocialDraft } from "../social-drafts/social-drafts.service";
 import { writeNextDrafts } from "../social-writer/social-writer.service";
 import { checkDraftText } from "../listing-compliance/draft-checks";
-import { MAX_FAILURES, pickItems, reviewStart } from "./week-math";
+import { getAdRules } from "../money/money.service";
+import { buildRecoveryPlans, loadRecoveryInputs } from "../money/recovery";
+import { MAX_FAILURES, MAX_URGENT, pickItems, pickUrgent, reviewStart, Slow } from "./week-math";
 
 // One short list a week. Nothing is sent anywhere until the owner presses a button on an item.
 const KEY = "WEEK_LIST";
@@ -20,7 +22,7 @@ export type Item = {
   key: string;
   // APP: the app does it on approval. YOU: the owner does it in Seller Central, then says so.
   mode: "APP" | "YOU";
-  type: "UNDO" | "TITLE" | "TEST" | "JOB" | "POSTS" | "BIDS" | "STUCK";
+  type: "UNDO" | "TITLE" | "TEST" | "JOB" | "POSTS" | "BIDS" | "STUCK" | "SLOW";
   title: string;
   why: string;
   what: string;
@@ -41,7 +43,7 @@ export type Item = {
   status: "OPEN" | "DONE" | "SKIPPED";
   note?: string;
 };
-type Snapshot = { id: string; items: Item[]; start: Date };
+type Snapshot = { id: string; items: Item[]; start: Date; urgentDay?: string };
 
 async function liveListings(sellerId: string): Promise<boolean> {
   return Boolean((await getSafetyControlSettings(sellerId))?.listingLiveExecutionEnabled);
@@ -121,11 +123,13 @@ async function build(sellerId: string): Promise<Item[]> {
 async function stored(sellerId: string, start: Date): Promise<Snapshot | null> {
   const { data, error } = await supabase.from("experiments").select("id, before_metrics").eq("seller_id", sellerId).eq("engine_key", KEY).eq("name", `Week ${indiaDay(start)}`).order("created_at", { ascending: true }).limit(1);
   if (error) throw new Error("Could not load this week's list.");
-  return data?.[0] ? { id: data[0].id as string, items: (data[0].before_metrics as { items: Item[] }).items, start } : null;
+  if (!data?.[0]) return null;
+  const saved = data[0].before_metrics as { items: Item[]; urgentDay?: string };
+  return { id: data[0].id as string, items: saved.items, start, urgentDay: saved.urgentDay };
 }
 
-async function save(id: string, items: Item[]): Promise<void> {
-  const { error } = await supabase.from("experiments").update({ before_metrics: { items }, updated_at: new Date().toISOString() }).eq("id", id);
+async function save(id: string, items: Item[], urgentDay?: string): Promise<void> {
+  const { error } = await supabase.from("experiments").update({ before_metrics: { items, urgentDay }, updated_at: new Date().toISOString() }).eq("id", id);
   if (error) throw new Error("Could not save.");
 }
 
@@ -159,8 +163,10 @@ export async function addListingItems(sellerId: string, added: Item[]): Promise<
   const week = await stored(sellerId, reviewStart(new Date()));
   if (!week) return;
   const finished = week.items.filter((i) => i.status !== "OPEN");
-  const open = pickItems([...week.items.filter((i) => i.status === "OPEN"), ...added.filter((a) => !week.items.some((i) => i.key === a.key))]);
-  await save(week.id, [...open, ...finished]);
+  const open = pickItems([...week.items.filter((i) => i.status === "OPEN" && i.type !== "SLOW"), ...added.filter((a) => !week.items.some((i) => i.key === a.key))]);
+  // A prepared listing change replaces the general reminder for the same product.
+  const urgent = week.items.filter((i) => i.status === "OPEN" && i.type === "SLOW" && !open.some((o) => o.asin && o.asin === i.asin));
+  await save(week.id, [...urgent, ...open, ...finished], week.urgentDay);
 }
 
 // Wording follows the switch as it is now, not as it was when the item was written.
@@ -169,12 +175,71 @@ function asShown(item: Item, live: boolean): Item {
   return { ...item, mode: live ? "APP" : "YOU", what: live ? "The app sends the new text to Amazon." : "Copy the new text into Seller Central.", button: live ? "Approve: app changes it" : "I changed it" };
 }
 
+// Products marked done in the last two weekly lists are left alone for a while.
+async function recentlyHandled(sellerId: string, weekName: string): Promise<string[]> {
+  const { data, error } = await supabase.from("experiments").select("before_metrics").eq("seller_id", sellerId).eq("engine_key", KEY).neq("name", weekName).order("created_at", { ascending: false }).limit(2);
+  if (error) throw new Error("Could not load earlier lists.");
+  return (data ?? []).flatMap((r) => (r.before_metrics as { items: Item[] }).items).filter((i) => i.type === "SLOW" && i.status === "DONE").map((i) => String(i.sku));
+}
+
+async function slowProducts(sellerId: string): Promise<Slow[]> {
+  const [inputs, rules, failed] = await Promise.all([
+    loadRecoveryInputs(sellerId),
+    getAdRules(sellerId),
+    supabase.from("sales_recovery_plans").select("sku").eq("seller_id", sellerId).eq("status", "FAILED").gte("closed_at", new Date(Date.now() - 7 * 86400000).toISOString())
+  ]);
+  if (failed.error) throw new Error("Could not load recovery plans.");
+  const gaveUp = new Set((failed.data ?? []).map((r) => r.sku as string));
+  const bySku = new Map(inputs.map((i) => [i.sku, i]));
+  return buildRecoveryPlans(inputs, rules).map((p) => ({
+    sku: p.sku, asin: bySku.get(p.sku)?.asin ?? null, name: p.name, case: p.case, headline: p.headline, quantity: bySku.get(p.sku)?.quantity ?? null,
+    problems: p.factors.filter((f) => f.status === "PROBLEM").map((f) => f.note).slice(0, 2), step: p.steps[0]?.action ?? "",
+    gaveUp: gaveUp.has(p.sku) && p.case === "NEW_NO_SALES" ? "Seven days of the recovery plan passed with no order." : undefined
+  }));
+}
+
+function slowItem(s: Slow): Item {
+  const name = s.name.slice(0, 80);
+  const base = { key: `slow:${s.sku}`, mode: "YOU" as const, type: "SLOW" as const, sku: s.sku, asin: s.asin ?? undefined, rank: 0, status: "OPEN" as const };
+  if (s.gaveUp && s.case === "NEW_NO_SALES") return { ...base, title: `Keep selling this? ${name}`, why: s.gaveUp, what: "Pause its ad if one is running, then decide whether to keep selling it.", button: "I have decided" };
+  return { ...base, title: `Urgent, sales slowing: ${name}`, why: [s.headline, ...s.problems].join(". ").replace(/\.\./g, "."), what: s.step, button: "I did it" };
+}
+
+// Once a day: slow products join the list the day they are found, not only on Sunday.
+async function addUrgent(sellerId: string, week: Snapshot): Promise<Snapshot> {
+  const today = indiaDay();
+  if (week.urgentDay === today) return week;
+  try {
+    const [slow, handled, tests] = await Promise.all([slowProducts(sellerId), recentlyHandled(sellerId, `Week ${indiaDay(week.start)}`), checkTests(sellerId)]);
+    // Re-read, so a button pressed while this was loading is not undone.
+    const latest = (await stored(sellerId, week.start)) ?? week;
+    const finished = latest.items.filter((i) => i.status !== "OPEN");
+    const others = latest.items.filter((i) => i.status === "OPEN" && i.type !== "SLOW");
+    const used = new Set([
+      ...handled,
+      ...finished.flatMap((i) => [i.sku ?? "", i.asin ?? ""]),
+      ...others.map((i) => i.asin ?? ""),
+      ...tests.filter((t) => t.status === "RUNNING").map((t) => t.asin)
+    ].filter(Boolean));
+    const items = [...pickUrgent(slow, used, MAX_URGENT).map(slowItem), ...others, ...finished];
+    await save(latest.id, items, today);
+    return { ...latest, items, urgentDay: today };
+  } catch (error) {
+    logger.warn("Slow products were not added to the weekly list.", { message: error instanceof Error ? error.message : "unknown" });
+    return week;
+  }
+}
+
+let adding: Promise<Snapshot> | null = null;
+
 async function current(sellerId: string): Promise<Snapshot> {
   const start = reviewStart(new Date());
   const found = await stored(sellerId, start);
-  if (found) return found;
-  making ??= make(sellerId, start).finally(() => { making = null; });
-  return making;
+  if (!found) making ??= make(sellerId, start).finally(() => { making = null; });
+  const week = found ?? await (making as Promise<Snapshot>);
+  if (week.urgentDay === indiaDay()) return week;
+  adding ??= addUrgent(sellerId, week).finally(() => { adding = null; });
+  return adding;
 }
 
 export async function getWeek(sellerId: string) {
@@ -206,7 +271,7 @@ export async function actOnItem(sellerId: string, key: string, action: "approve"
     if (action === "approve") note = await carryOut(sellerId, asShown(item, await liveListings(sellerId)), previous.trim());
     item.status = action === "approve" ? "DONE" : "SKIPPED";
     item.note = note;
-    await save(week.id, week.items);
+    await save(week.id, week.items, week.urgentDay);
     return note;
   } finally {
     busy.delete(key);
@@ -285,5 +350,6 @@ async function carryOut(sellerId: string, item: Item, previous: string): Promise
     await closeTest(sellerId, item.testId as string);
     return `Put back.${warning}`;
   }
+  if (item.type === "SLOW") return "Noted. The app keeps watching this product.";
   return "Done.";
 }
