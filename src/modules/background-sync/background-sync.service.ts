@@ -7,7 +7,7 @@ import { runAdCare } from "../ad-care/ad-care.service";
 import { runAutoBids } from "../loop/autobid.service";
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
-import { syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpOrderReport, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
+import { retrySalesTrafficRequests, syncAmazonSpListingAttributes, syncAmazonSpListings, syncAmazonSpOrderReport, syncAmazonSpReturnsReport, syncAmazonSpSettlementsReport } from "../amazon-sp/amazon-sp.service";
 import { getFirstAmazonAdsProfile } from "../amazon-ads/amazon-ads-profile.service";
 import { getAmazonAdsAccessToken } from "../amazon-ads/amazon-ads-token.service";
 import { AmazonAdsConnection } from "../amazon-ads/amazon-ads.types";
@@ -578,6 +578,23 @@ async function runScheduledReturnsSync(sellerId: string): Promise<string> {
   }
 }
 
+// Visitor report: if Amazon refused the morning request, ask again. Days already asked in the last 20 hours
+// are left alone (see traffic-days.ts), so this only fills gaps. At most every hour.
+const TRAFFIC_MIN_GAP_MS = 60 * 60 * 1000;
+let lastTrafficRunAt = 0;
+
+async function runScheduledTrafficRetry(sellerId: string): Promise<string> {
+  if (Date.now() - lastTrafficRunAt < TRAFFIC_MIN_GAP_MS) return "Visitor report: checked recently, skipped.";
+  lastTrafficRunAt = Date.now();
+  try {
+    const result = await retrySalesTrafficRequests(sellerId);
+    return `Visitor report: ${result.saved} day(s) saved, ${result.requested} of ${result.due} missing day(s) asked for.`;
+  } catch (error) {
+    logger.warn("Visitor report retry failed.", { message: error instanceof Error ? error.message : "Unknown error" });
+    return "Visitor report: retry failed (see logs).";
+  }
+}
+
 async function runScheduledSalesRecovery(sellerId: string): Promise<string> {
   try {
     return await runSalesRecoveryCycle(sellerId);
@@ -625,6 +642,7 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const settlementSummary = await runScheduledSettlementSync(sellerId);
     const returnsSummary = await runScheduledReturnsSync(sellerId);
     const ordersSummary = await runScheduledOrdersSync(sellerId);
+    const trafficSummary = await runScheduledTrafficRetry(sellerId);
     const recoverySummary = await runScheduledSalesRecovery(sellerId);
     const loopSummary = await runScheduledLoopCheck(sellerId);
     const pickupSummary = await recordPickups(sellerId).catch((error) => { logger.warn("Pickup check failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Pickup check skipped."; });
@@ -634,7 +652,7 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const adCareSummary = await runAdCare(sellerId).catch((error) => { logger.warn("Ad care failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Ad care skipped."; });
     const autoBidSummary = await runScheduledAutoBids(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary} ${pickupSummary} ${weekSummary} ${prepareSummary} ${adCareSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${trafficSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary} ${pickupSummary} ${weekSummary} ${prepareSummary} ${adCareSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";

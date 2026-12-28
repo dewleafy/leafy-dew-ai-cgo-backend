@@ -3218,6 +3218,84 @@ async function updateAmazonSpReportJob(input: {
   }
 }
 
+// Asks Amazon for the Sales & Traffic days that still have no visitor counts. Amazon often refuses with
+// "too many requests" (429): the loop stops there, what was accepted is kept, and the background sync tries
+// the rest later.
+async function requestMissingTrafficDays(
+  sellerId: string,
+  accessToken: string,
+  connection: AmazonSpConnectionRow
+): Promise<{ due: number; requested: number }> {
+  let due = 0;
+  let requested = 0;
+  try {
+    const day = (d: Date) => d.toISOString().slice(0, 10);
+    const wanted: string[] = [];
+    for (let back = 1; back <= 14; back += 1) wanted.push(day(new Date(Date.now() - back * 24 * 60 * 60 * 1000)));
+    const { data: haveRows, error: haveError } = await supabase
+      .from("amazon_sp_sales_traffic")
+      .select("snapshot_date, sessions")
+      .eq("seller_id", sellerId)
+      .in("snapshot_date", wanted)
+      .limit(10000);
+    const { data: jobs, error: jobsError } = await supabase
+      .from("amazon_sp_report_jobs")
+      .select("data_end_time, status, created_at")
+      .eq("seller_id", sellerId)
+      .eq("job_type", "SALES_TRAFFIC_IMPORT")
+      .gte("data_end_time", `${wanted[wanted.length - 1]}T00:00:00Z`);
+    if (haveError || jobsError) throw new Error("Could not read what visitor data is already saved.");
+    const missing = pickTrafficDaysToRequest({
+      wanted,
+      rows: (haveRows ?? []) as Array<{ snapshot_date: string; sessions: number | null }>,
+      jobs: (jobs ?? []) as Array<{ data_end_time: string | null; created_at: string | null }>,
+      nowMs: Date.now()
+    });
+    due = missing.length;
+    for (const targetDay of missing) {
+      const trafficResponse = await amazonSpPost<AmazonSpReportResponse>({
+        path: "/reports/2021-06-30/reports",
+        accessToken,
+        region: connection.region,
+        stage: "CREATE_SALES_TRAFFIC_REPORT",
+        body: {
+          reportType: SALES_TRAFFIC_REPORT_TYPE,
+          marketplaceIds: [connection.marketplace_id],
+          dataStartTime: `${targetDay}T00:00:00Z`,
+          dataEndTime: `${targetDay}T23:59:59Z`,
+          reportOptions: { dateGranularity: "DAY", asinGranularity: "CHILD" }
+        }
+      });
+      if (trafficResponse.reportId) {
+        await saveAmazonSpReportJob({
+          sellerId,
+          marketplaceId: connection.marketplace_id,
+          reportId: trafficResponse.reportId,
+          reportType: SALES_TRAFFIC_REPORT_TYPE,
+          jobType: "SALES_TRAFFIC_IMPORT",
+          status: "PROCESSING",
+          dataStartTime: `${targetDay}T00:00:00Z`,
+          dataEndTime: `${targetDay}T23:59:59Z`
+        });
+        requested += 1;
+      }
+    }
+  } catch (error) {
+    logger.warn("Sales & Traffic report could not be requested (will try again later).", { message: safeErrorMessage(error) });
+  }
+  return { due, requested };
+}
+
+// Later second chance for the visitor report: request the days still missing, then collect finished ones.
+export async function retrySalesTrafficRequests(sellerIdInput: string) {
+  const sellerId = sellerIdOrDefault(sellerIdInput);
+  const connection = await requireConnectedConnection(sellerId);
+  const accessToken = await getAmazonSpAccessToken(connection.id);
+  const collected = await processAmazonSpReportJobs({ sellerId, limit: 20, jobType: "SALES_TRAFFIC_IMPORT" });
+  const { due, requested } = await requestMissingTrafficDays(sellerId, accessToken, connection);
+  return { due, requested, saved: collected.processed };
+}
+
 export async function createDailyAmazonSpSyncJobs(sellerIdInput: string) {
   const sellerId = sellerIdOrDefault(sellerIdInput);
   const connection = await requireConnectedConnection(sellerId);
@@ -3265,62 +3343,7 @@ export async function createDailyAmazonSpSyncJobs(sellerIdInput: string) {
   // SP-API role, so a refusal here must never break the listings and orders sync above.
   // One report per calendar day so every row is a true per-day, per-ASIN figure. Amazon sends sales
   // before visitor counts, so recent days are asked for again (see traffic-days.ts).
-  let salesTrafficCreated = false;
-  try {
-    const day = (d: Date) => d.toISOString().slice(0, 10);
-    const wanted: string[] = [];
-    for (let back = 1; back <= 14; back += 1) wanted.push(day(new Date(Date.now() - back * 24 * 60 * 60 * 1000)));
-    const { data: haveRows, error: haveError } = await supabase
-      .from("amazon_sp_sales_traffic")
-      .select("snapshot_date, sessions")
-      .eq("seller_id", sellerId)
-      .in("snapshot_date", wanted)
-      .limit(10000);
-    const { data: jobs, error: jobsError } = await supabase
-      .from("amazon_sp_report_jobs")
-      .select("data_end_time, status, created_at")
-      .eq("seller_id", sellerId)
-      .eq("job_type", "SALES_TRAFFIC_IMPORT")
-      .in("status", ["PROCESSING", "DONE"])
-      .gte("data_end_time", `${wanted[wanted.length - 1]}T00:00:00Z`);
-    if (haveError || jobsError) throw new Error("Could not read what visitor data is already saved.");
-    const missing = pickTrafficDaysToRequest({
-      wanted,
-      rows: (haveRows ?? []) as Array<{ snapshot_date: string; sessions: number | null }>,
-      jobs: (jobs ?? []) as Array<{ data_end_time: string | null; created_at: string | null }>,
-      nowMs: Date.now()
-    });
-    for (const targetDay of missing) {
-      const trafficResponse = await amazonSpPost<AmazonSpReportResponse>({
-        path: "/reports/2021-06-30/reports",
-        accessToken,
-        region: connection.region,
-        stage: "CREATE_SALES_TRAFFIC_REPORT",
-        body: {
-          reportType: SALES_TRAFFIC_REPORT_TYPE,
-          marketplaceIds: [connection.marketplace_id],
-          dataStartTime: `${targetDay}T00:00:00Z`,
-          dataEndTime: `${targetDay}T23:59:59Z`,
-          reportOptions: { dateGranularity: "DAY", asinGranularity: "CHILD" }
-        }
-      });
-      if (trafficResponse.reportId) {
-        await saveAmazonSpReportJob({
-          sellerId,
-          marketplaceId: connection.marketplace_id,
-          reportId: trafficResponse.reportId,
-          reportType: SALES_TRAFFIC_REPORT_TYPE,
-          jobType: "SALES_TRAFFIC_IMPORT",
-          status: "PROCESSING",
-          dataStartTime: `${targetDay}T00:00:00Z`,
-          dataEndTime: `${targetDay}T23:59:59Z`
-        });
-        salesTrafficCreated = true;
-      }
-    }
-  } catch (error) {
-    logger.warn("Sales & Traffic report could not be requested (role or access may be missing).", { message: safeErrorMessage(error) });
-  }
+  const salesTrafficCreated = (await requestMissingTrafficDays(sellerId, accessToken, connection)).requested > 0;
 
   await logSpActivity({
     sellerId,
@@ -3466,18 +3489,18 @@ async function processDoneReportJob(input: {
   };
 }
 
-export async function processAmazonSpReportJobs(input: { sellerId: string; limit: number }) {
+export async function processAmazonSpReportJobs(input: { sellerId: string; limit: number; jobType?: AmazonSpReportJobType }) {
   const sellerId = sellerIdOrDefault(input.sellerId);
   const limit = Math.min(Math.max(Math.floor(input.limit), 1), 20);
   const connection = await requireConnectedConnection(sellerId);
   const accessToken = await getAmazonSpAccessToken(connection.id);
-  const { data, error } = await supabase
+  let pending = supabase
     .from("amazon_sp_report_jobs")
     .select("*")
     .eq("seller_id", sellerId)
-    .in("status", ["PROCESSING", "IN_QUEUE", "IN_PROGRESS"])
-    .order("created_at", { ascending: true })
-    .limit(limit);
+    .in("status", ["PROCESSING", "IN_QUEUE", "IN_PROGRESS"]);
+  if (input.jobType) pending = pending.eq("job_type", input.jobType);
+  const { data, error } = await pending.order("created_at", { ascending: true }).limit(limit);
 
   if (error) {
     logSafeAmazonSpError("Could not load Amazon SP-API report jobs.", error);
