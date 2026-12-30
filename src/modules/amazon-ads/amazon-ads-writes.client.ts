@@ -1,5 +1,5 @@
-// The Sponsored Products changes that only ever REDUCE spend: block a search, block a product page,
-// pause one product ad. Each has its undo. Request shapes are Amazon Ads API v3.
+// Sponsored Products changes. Blocking a search or product page and pausing an ad only reduce spend and
+// may run automatically. createProductAd can add spend, so it runs only after the owner approves. Request shapes are Amazon Ads API v3.
 import { logger } from "../../utils/logger";
 import { adsSession } from "./amazon-ads-bids.client";
 
@@ -54,4 +54,10 @@ export async function productAdEnabled(sellerId: string, adId: string): Promise<
 export async function setProductAdState(sellerId: string, adId: string, state: "ENABLED" | "PAUSED"): Promise<void> {
   const call = await adsSession(sellerId);
   firstSuccess(await call("put", "/sp/productAds", PRODUCT_AD, { productAds: [{ adId, state }] }), "productAds");
+}
+
+export async function createProductAd(sellerId: string, input: { campaignId: string; adGroupId: string; sku: string }): Promise<string> {
+  const call = await adsSession(sellerId);
+  const data = await call("post", "/sp/productAds", PRODUCT_AD, { productAds: [{ ...input, state: "ENABLED" }] });
+  return String(firstSuccess(data, "productAds").adId ?? "");
 }

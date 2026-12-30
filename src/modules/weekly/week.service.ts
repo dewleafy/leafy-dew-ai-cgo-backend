@@ -9,6 +9,8 @@ import { getSafetyControlSettings } from "../safety-control/safety-control.servi
 import { getDecisions } from "../scorecard/decide.service";
 import { listSocialDrafts, updateSocialDraft } from "../social-drafts/social-drafts.service";
 import { writeNextDrafts } from "../social-writer/social-writer.service";
+import { extendCalendar } from "../social-writer/calendar.service";
+import { adStartCandidates, AdStart, startAd } from "../ad-start/ad-start.service";
 import { checkDraftText } from "../listing-compliance/draft-checks";
 import { getAdRules } from "../money/money.service";
 import { buildRecoveryPlans, loadRecoveryInputs } from "../money/recovery";
@@ -22,7 +24,7 @@ export type Item = {
   key: string;
   // APP: the app does it on approval. YOU: the owner does it in Seller Central, then says so.
   mode: "APP" | "YOU";
-  type: "UNDO" | "TITLE" | "TEST" | "JOB" | "POSTS" | "BIDS" | "STUCK" | "SLOW";
+  type: "UNDO" | "TITLE" | "TEST" | "JOB" | "POSTS" | "BIDS" | "STUCK" | "SLOW" | "AD";
   title: string;
   why: string;
   what: string;
@@ -136,6 +138,11 @@ async function save(id: string, items: Item[], urgentDay?: string): Promise<void
 let making: Promise<Snapshot> | null = null;
 
 async function make(sellerId: string, start: Date): Promise<Snapshot> {
+  try {
+    await extendCalendar(sellerId);
+  } catch (error) {
+    logger.warn("The post calendar was not extended.", { message: error instanceof Error ? error.message : "unknown" });
+  }
   // Write next week's posts first if none are waiting. A failure here never blocks the list.
   try {
     const waiting = await listSocialDrafts({ sellerId, status: "DRAFT", limit: 100 });
@@ -163,9 +170,9 @@ export async function addListingItems(sellerId: string, added: Item[]): Promise<
   const week = await stored(sellerId, reviewStart(new Date()));
   if (!week) return;
   const finished = week.items.filter((i) => i.status !== "OPEN");
-  const open = pickItems([...week.items.filter((i) => i.status === "OPEN" && i.type !== "SLOW"), ...added.filter((a) => !week.items.some((i) => i.key === a.key))]);
+  const open = pickItems([...week.items.filter((i) => i.status === "OPEN" && i.type !== "SLOW" && i.type !== "AD"), ...added.filter((a) => !week.items.some((i) => i.key === a.key))]);
   // A prepared listing change replaces the general reminder for the same product.
-  const urgent = week.items.filter((i) => i.status === "OPEN" && i.type === "SLOW" && !open.some((o) => o.asin && o.asin === i.asin));
+  const urgent = week.items.filter((i) => i.status === "OPEN" && (i.type === "SLOW" || i.type === "AD") && !open.some((o) => o.asin && o.asin === i.asin));
   await save(week.id, [...urgent, ...open, ...finished], week.urgentDay);
 }
 
@@ -205,6 +212,19 @@ function slowItem(s: Slow): Item {
   return { ...base, title: `Urgent, sales slowing: ${name}`, why: [s.headline, ...s.problems].join(". ").replace(/\.\./g, "."), what: s.step, button: "I did it" };
 }
 
+// At most two new ads offered in a week, each needing its own Approve.
+const MAX_AD_STARTS = 2;
+
+function adItem(a: AdStart): Item {
+  return {
+    key: `ad:${a.sku}`, mode: "APP", type: "AD", sku: a.sku, asin: a.asin, rank: 0, status: "OPEN",
+    title: `Start a small ad: ${a.name.slice(0, 80)}`,
+    why: "No sale in 14 days and not shown in any ad. It still earns your minimum profit before ad cost.",
+    what: `The app adds it to your automatic ad group in "${a.groupName}". No budget or bid is changed, but it can spend from that budget. Automatic ad care pauses it if it spends about ₹60 with no order, so keep that switch on.`,
+    button: "Approve: app starts the ad"
+  };
+}
+
 // Once a day: slow products join the list the day they are found, not only on Sunday.
 async function addUrgent(sellerId: string, week: Snapshot): Promise<Snapshot> {
   const today = indiaDay();
@@ -214,14 +234,23 @@ async function addUrgent(sellerId: string, week: Snapshot): Promise<Snapshot> {
     // Re-read, so a button pressed while this was loading is not undone.
     const latest = (await stored(sellerId, week.start)) ?? week;
     const finished = latest.items.filter((i) => i.status !== "OPEN");
-    const others = latest.items.filter((i) => i.status === "OPEN" && i.type !== "SLOW");
+    const others = latest.items.filter((i) => i.status === "OPEN" && i.type !== "SLOW" && i.type !== "AD");
     const used = new Set([
       ...handled,
       ...finished.flatMap((i) => [i.sku ?? "", i.asin ?? ""]),
       ...others.map((i) => i.asin ?? ""),
       ...tests.filter((t) => t.status === "RUNNING").map((t) => t.asin)
     ].filter(Boolean));
-    const items = [...pickUrgent(slow, used, MAX_URGENT).map(slowItem), ...others, ...finished];
+    // A failure here must not lose the rest of the list.
+    const waitingAds = latest.items.filter((i) => i.status === "OPEN" && i.type === "AD");
+    const offered = latest.items.filter((i) => i.type === "AD").length;
+    const newAds = await adStartCandidates(sellerId, MAX_AD_STARTS - offered).then((list) => list.filter((a) => !used.has(a.sku) && !used.has(a.asin)).map(adItem)).catch((error) => {
+      logger.warn("New ads could not be suggested.", { message: error instanceof Error ? error.message : "unknown" });
+      return [] as Item[];
+    });
+    const ads = [...waitingAds, ...newAds];
+    for (const a of ads) { used.add(a.sku as string); used.add(a.asin as string); }
+    const items = [...pickUrgent(slow, used, MAX_URGENT).map(slowItem), ...ads, ...others, ...finished];
     await save(latest.id, items, today);
     return { ...latest, items, urgentDay: today };
   } catch (error) {
@@ -291,6 +320,7 @@ async function sendDraft(sellerId: string, draftId: string): Promise<void> {
 }
 
 async function carryOut(sellerId: string, item: Item, previous: string): Promise<string> {
+  if (item.type === "AD") return startAd(sellerId, item.sku as string);
   if (item.type === "POSTS") {
     for (const id of item.postIds ?? []) await updateSocialDraft(id, { status: "APPROVED" });
     return "Posts approved.";

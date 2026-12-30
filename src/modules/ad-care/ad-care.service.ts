@@ -64,6 +64,8 @@ async function plan(sellerId: string): Promise<{ changes: AnyChange[]; problem: 
     allRows<{ ad_id: string | null }>((a, b) => table("amazon_ads_advertised_product_daily_metrics", "ad_id").gte("report_date", protect).gt("orders", 0).order("id").range(a, b)),
     getScorecard(sellerId, RULES.days)
   ]);
+  const started = await supabase.from("experiment_events").select("metadata").eq("seller_id", sellerId).eq("metadata->>kind", "START_AD").eq("event_type", "CHANGED").limit(500);
+  if (started.error) throw new Error("Could not load the change record.");
   const newest = searches.reduce((max, r) => (r.report_date > max ? r.report_date : max), "");
   if (!newest || newest < daysAgo(RULES.maxDataAgeDays)) return { changes: [], problem: "Ad results are too old to act on. Waiting for a fresh report." };
 
@@ -71,7 +73,8 @@ async function plan(sellerId: string): Promise<{ changes: AnyChange[]; problem: 
     searches, ads,
     profitByAsin: new Map(card.products.flatMap((p) => (p.asin && p.adLimit !== null ? [[p.asin, p.adLimit] as [string, number]] : []))),
     soldTerms: new Set(sold.map((r) => String(r.search_term ?? "").trim().toLowerCase())),
-    soldAds: new Set(soldAdRows.map((r) => String(r.ad_id)))
+    soldAds: new Set(soldAdRows.map((r) => String(r.ad_id))),
+    startedAds: new Set((started.data ?? []).map((e) => String((e.metadata as { adId?: string }).adId)))
   });
 
   let problem = "";
@@ -128,7 +131,8 @@ export async function runAdCare(sellerId: string): Promise<string> {
   if (!(await ppcLiveOn(sellerId))) return "Ad care: ad changes are switched off.";
   if (lastPlannedDay === indiaDay()) return "Ad care: already ran today.";
   const log = await events(sellerId, row.id);
-  let left = RULES.perDay - log.filter((e) => indiaDay(new Date(e.created_at)) === indiaDay()).length;
+  // Ads the owner started do not use up the daily limit.
+  let left = RULES.perDay - log.filter((e) => indiaDay(new Date(e.created_at)) === indiaDay() && !String(e.metadata.kind).startsWith("START_AD")).length;
   if (left <= 0) return "Ad care: daily limit reached.";
   const { changes, problem } = await plan(sellerId);
   // With a problem (old data, bids unreadable) it looks again at the next sync.
@@ -214,7 +218,8 @@ export async function undoAdCare(sellerId: string, eventId: string): Promise<voi
   const event = row ? (await events(sellerId, row.id)).find((e) => e.id === eventId && e.event_type === "CHANGED") : undefined;
   if (!event) throw new LoopError(404, "That change was not found.");
   const m = event.metadata;
-  if (m.kind === "LOWER_BID") await writeTargetBid(sellerId, m.targetId, m.from);
+  if ((m.kind as string) === "START_AD") await setProductAdState(sellerId, (m as unknown as { adId: string }).adId, "PAUSED");
+  else if (m.kind === "LOWER_BID") await writeTargetBid(sellerId, m.targetId, m.from);
   else if (m.kind === "PAUSE_AD") await setProductAdState(sellerId, m.adId, "ENABLED");
   else if (!m.undoId) throw new LoopError(400, "Remove this block in the Amazon Ads console; its number was not returned.");
   else if (m.kind === "NEGATIVE_KEYWORD") await removeNegativeKeyword(sellerId, m.undoId);
