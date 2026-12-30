@@ -23,7 +23,7 @@ export function spendLimit(asins: Iterable<string>, profitByAsin: Map<string, nu
 
 const evidence = (clicks: number, spend: number) => `${clicks} clicks, ₹${Math.round(spend)} spent, no order in ${RULES.days} days`;
 
-export function planChanges(input: { searches: SearchRow[]; ads: AdRow[]; profitByAsin: Map<string, number>; soldTerms: Set<string>; soldAds: Set<string> }): Change[] {
+export function planChanges(input: { searches: SearchRow[]; ads: AdRow[]; profitByAsin: Map<string, number>; soldTerms: Set<string>; soldAds: Set<string>; startedAds?: Set<string> }): Change[] {
   const groupAsins = new Map<string, Set<string>>();
   for (const a of input.ads) {
     if (!a.ad_group_id || !a.advertised_asin) continue;
@@ -64,8 +64,11 @@ export function planChanges(input: { searches: SearchRow[]; ads: AdRow[]; profit
     });
   }
   for (const [adId, t] of ads) {
-    if (t.orders > 0 || t.sales > 0 || t.clicks < RULES.minClicks || input.soldAds.has(adId)) continue;
-    if (t.spend < spendLimit(t.row.advertised_asin ? [t.row.advertised_asin] : [], input.profitByAsin)) continue;
+    if (t.orders > 0 || t.sales > 0 || input.soldAds.has(adId)) continue;
+    // An ad the owner started from the weekly list stops at the small limit, without waiting for clicks.
+    const trial = input.startedAds?.has(adId) === true;
+    if (!trial && t.clicks < RULES.minClicks) continue;
+    if (t.spend < (trial ? RULES.minSpend : spendLimit(t.row.advertised_asin ? [t.row.advertised_asin] : [], input.profitByAsin))) continue;
     changes.push({
       kind: "PAUSE_AD", key: `ad|${adId}`, adId, sku: t.row.advertised_sku, asin: t.row.advertised_asin, spend: t.spend,
       label: `Pause the ad for ${t.row.advertised_sku ?? t.row.advertised_asin} in ${t.row.campaign_name ?? "campaign"}`,
