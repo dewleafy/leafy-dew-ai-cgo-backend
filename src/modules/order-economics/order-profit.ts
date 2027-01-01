@@ -26,6 +26,11 @@ export type SettlementSummary = {
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
+// GST that Amazon charges on its own fees. The seller claims it back, so it is never a cost or a profit.
+export function isFeeGstLine(description: string): boolean {
+  return /IGST|CGST|SGST|Tax on fee/i.test(description) && !/^TCS-/i.test(description);
+}
+
 export function summariseSettlement(lines: SettlementLine[]): SettlementSummary {
   const s = { hasSale: false, hasShippingCharge: false, refunded: false, keptSaleExGst: 0, payout: 0, tcs: 0, gstOnSale: 0, gstOnFees: 0, cancellationCharge: 0 };
 
@@ -38,7 +43,7 @@ export function summariseSettlement(lines: SettlementLine[]): SettlementSummary 
 
     if (type === "ItemTCS" || /^TCS-/i.test(desc)) s.tcs += amount;
     else if (desc === "Product Tax" || desc === "Product tax discount") s.gstOnSale += amount;
-    else if (/IGST|CGST|SGST|Tax on fee/i.test(desc)) s.gstOnFees += amount;
+    else if (isFeeGstLine(desc)) s.gstOnFees += amount;
 
     if (desc === "Principal" || desc === "Promo rebates") s.keptSaleExGst += amount;
     if (desc === "Principal" && tx === "Order") s.hasSale = true;

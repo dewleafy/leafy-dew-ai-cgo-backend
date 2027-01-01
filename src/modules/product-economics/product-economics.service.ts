@@ -224,11 +224,13 @@ function getReturnCostPerUnit(input: {
   shippingFee: number;
   productCost: number;
   sellingPrice: number;
+  feeGstRatePercent: number;
 }): number {
   if (input.returnRatePercent <= 0) return 0;
 
   const refundCommission = getRefundCommission(input.sellingPrice);
-  const penaltyCost = input.referralFee + input.closingFee + input.shippingFee + refundCommission;
+  // The stored refund commission includes GST, which is claimed back, so only the charge itself counts.
+  const penaltyCost = input.referralFee + input.closingFee + input.shippingFee + refundCommission / (1 + input.feeGstRatePercent / 100);
   const penaltyFraction = Math.min(Math.max(input.returnPenaltyFractionPercent, 0), 100) / 100;
   const expectedFeeCost = penaltyFraction * penaltyCost;
   const productLossPerReturn = input.returnRecoverable ? input.repackagingCost : input.productCost;
@@ -417,6 +419,7 @@ function parseNoteJson<T>(notes: string | null | undefined, label: string, fallb
 }
 
 const PACKAGING_MARK = "Packaging Included: Yes";
+const GST_MARK = "GST Excluded: Yes";
 
 function buildCalculationNotes(input: ProductEconomicsInput, calculation: ProductEconomicsCalculation): string | null {
   const lines = [
@@ -456,7 +459,8 @@ function buildCalculationNotes(input: ProductEconomicsInput, calculation: Produc
     `Recommended Profit Band Reason: ${calculation.recommendedProfitBandReason}`,
     calculation.approval ? `Profit Band Approval: ${stringifyJson(calculation.approval)}` : "",
     `Fee Rules Version: ${calculation.feeRulesVersion}`,
-    PACKAGING_MARK
+    PACKAGING_MARK,
+    GST_MARK
   ].filter(Boolean);
 
   return lines.length ? lines.join("\n") : null;
@@ -586,14 +590,16 @@ export function calculateProductEconomics(input: ProductEconomicsInput): Product
     closingFee,
     shippingFee,
     productCost,
-    sellingPrice
+    sellingPrice,
+    feeGstRatePercent: amazonFeeGstRatePercent
   });
   const netProfitBeforeAds =
     netRevenueBeforeGst === null
       ? null
-      : roundTwo(netRevenueBeforeGst - productCost - toNumber(input.packagingCost) - totalAmazonFees - gstOnAmazonFees - returnReservePerUnit);
+      : roundTwo(netRevenueBeforeGst - productCost - toNumber(input.packagingCost) - totalAmazonFees - returnReservePerUnit);
+  // GST is never part of profit: the sale is counted without it and GST on Amazon fees is claimed back.
   // Packaging is kept out of nonAdCost: order and scorecard estimates add it themselves.
-  const nonAdCost = roundTwo(productCost + totalAmazonFees + gstOnAmazonFees + returnReservePerUnit);
+  const nonAdCost = roundTwo(productCost + totalAmazonFees + returnReservePerUnit);
   // "Real Cash From Amazon Today" vs. true profit - the same distinction proven out in the
   // founder's Excel profit calculator this week: Amazon Settlement is what actually lands in the
   // bank (after TCS withholding), which is different from true economic profit (which credits
@@ -1308,6 +1314,86 @@ export async function repairPackagingInProfit(sellerId: string): Promise<number>
       target_acos: floorTwo((maxAd / price) * 100),
       profit_status: status,
       notes: [...lines, PACKAGING_MARK].join("\n"),
+      updated_at: new Date().toISOString()
+    }).eq("id", row.id);
+    if (saveError) throw new Error("Could not correct product profit.");
+    fixed += 1;
+  }
+  return fixed;
+}
+
+// GST taken out of a row that was saved while GST on Amazon fees still counted as a cost.
+export function gstToAddBack(row: {
+  sellingPrice: number; gstOnFees: number; returnReserve: number; referralFee: number; closingFee: number;
+  shippingFee: number; penaltyFractionPercent: number; lossPerReturn: number; feeGstRatePercent: number;
+}): { fromFees: number; fromReturns: number } {
+  const commission = getRefundCommission(row.sellingPrice);
+  const fraction = Math.min(Math.max(row.penaltyFractionPercent, 0), 100) / 100;
+  const oldPerReturn = fraction * (row.referralFee + row.closingFee + row.shippingFee + commission) + row.lossPerReturn;
+  const gstInCommission = commission - commission / (1 + row.feeGstRatePercent / 100);
+  const fromReturns = oldPerReturn > 0 && row.returnReserve > 0 ? roundTwo(row.returnReserve * (fraction * gstInCommission) / oldPerReturn) : 0;
+  return { fromFees: roundTwo(row.gstOnFees), fromReturns };
+}
+
+// Rows saved before GST was taken out of profit are corrected once; the mark in the notes stops a repeat.
+export async function repairGstInProfit(sellerId: string): Promise<number> {
+  const { data, error } = await supabase
+    .from("amazon_product_economics")
+    .select("*")
+    .eq("seller_id", sellerId)
+    .not("notes", "like", `%${GST_MARK}%`)
+    .limit(1000);
+  if (error) throw new Error("Could not load product costs.");
+
+  let fixed = 0;
+  for (const row of (data ?? []) as ProductEconomicsRow[]) {
+    const price = toNumber(row.selling_price);
+    if (price <= 0 || noteValue(row.notes, "Net Profit Before Ads") === null) continue;
+    const recoverable = row.return_recoverable ?? true;
+    const back = gstToAddBack({
+      sellingPrice: price,
+      gstOnFees: toNumber(row.tax_estimate),
+      returnReserve: toNumber(row.return_reserve_per_unit),
+      referralFee: toNumber(row.amazon_fee_estimate),
+      closingFee: getClosingFee(price, noteBoolean(row.notes, "Category Exception"), noteValue(row.notes, "Fulfillment Type")).fee,
+      shippingFee: toNumber(row.shipping_fee_estimate),
+      penaltyFractionPercent: toNumber(row.return_penalty_fraction_percent ?? getFeeSetting("default_return_penalty_fraction_percent")),
+      lossPerReturn: recoverable ? toNumber(row.repackaging_cost ?? getFeeSetting("default_repackaging_cost")) : toNumber(row.landed_cost),
+      feeGstRatePercent: noteNumber(row.notes, "Amazon Fee GST Rate Percent") || 18
+    });
+    const added = roundTwo(back.fromFees + back.fromReturns);
+    const profit = roundTwo(noteNumber(row.notes, "Net Profit Before Ads") + added);
+    const requiredProfit = toNumber(row.target_profit);
+    const maxAd = roundTwo(profit - requiredProfit);
+    // Rows that wait for missing details keep that status; only a worked-out pass or block can change.
+    const decided = row.profit_status === "PASS" || row.profit_status === "BLOCKED";
+    const status: ProductProfitStatus = decided ? (maxAd <= 0 ? "BLOCKED" : "PASS") : row.profit_status;
+    const bands = buildProfitBands({ requiredProfit, sellingPrice: price, netProfitBeforeAds: decided ? profit : null });
+    const picked = getRecommendedProfitBand({ sku: cleanText(row.sku), requiredProfit, profitStatus: status, bands });
+    const replaced: Record<string, string> = {
+      "Net Profit Before Ads": String(profit),
+      "Net Profit": String(profit),
+      "Profit Margin Percent": String(roundTwo((profit / price) * 100)),
+      "Profit Bands": stringifyJson(bands),
+      "Recommended Profit Band": picked.recommendedProfitBand ? stringifyJson(picked.recommendedProfitBand) : "",
+      "Recommended Profit Band Reason": picked.recommendedProfitBandReason,
+      "Profit Band Approval": picked.approval ? stringifyJson(picked.approval) : ""
+    };
+    const lines = String(row.notes ?? "").split("\n").map((line) => {
+      const label = line.split(": ")[0];
+      return label in replaced ? (replaced[label] ? `${label}: ${replaced[label]}` : "") : line;
+    }).filter(Boolean);
+    const reserve = roundTwo(toNumber(row.return_reserve_per_unit) - back.fromReturns);
+    const { error: saveError } = await supabase.from("amazon_product_economics").update({
+      return_reserve_per_unit: reserve,
+      non_ad_cost: roundTwo(toNumber(row.non_ad_cost) - added),
+      max_allowable_ad_spend: decided ? maxAd : row.max_allowable_ad_spend,
+      break_even_acos: decided ? roundTwo((profit / price) * 100) : row.break_even_acos,
+      target_acos: decided ? floorTwo((maxAd / price) * 100) : row.target_acos,
+      profit_status: status,
+      real_net_profit_after_ads: row.real_ad_spend_per_unit !== null && row.real_ad_spend_per_unit !== undefined
+        ? roundTwo(profit - toNumber(row.real_ad_spend_per_unit)) : row.real_net_profit_after_ads ?? null,
+      notes: [...lines, GST_MARK].join("\n"),
       updated_at: new Date().toISOString()
     }).eq("id", row.id);
     if (saveError) throw new Error("Could not correct product profit.");
