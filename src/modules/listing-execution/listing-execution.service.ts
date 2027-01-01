@@ -12,6 +12,7 @@ import { AmazonSpRegion } from "../amazon-sp/amazon-sp.types";
 import { cleanText } from "../amazon-sp/amazon-sp-utils";
 import { env } from "../../config/env";
 import { itemHighlightsSendBlocker } from "../listing-drafts/item-highlights";
+import { acceptedOrThrow } from "./amazon-answer";
 import { ListingExecutionDraftType, ListingExecutionError, ListingExecutionResult } from "./listing-execution.types";
 
 const ACTION_ID_REGEX = /^[0-9a-f-]{8,64}$/i;
@@ -392,14 +393,17 @@ export async function executeListingContentAction(input: {
   let amazonResponse: unknown;
 
   try {
-    amazonResponse = await amazonSpPatch<unknown>({
+    const send = async (mode?: string) => acceptedOrThrow(await amazonSpPatch<unknown>({
       path: `/listings/2021-08-01/items/${encodeURIComponent(amazonSellerId)}/${encodeURIComponent(sku)}`,
-      query: { marketplaceIds: [connection.marketplace_id] },
+      query: { marketplaceIds: [connection.marketplace_id], ...(mode ? { mode } : {}) },
       body: requestBody,
       accessToken,
       region: connection.region,
-      stage: "PATCH_LISTINGS_ITEM"
-    });
+      stage: mode ? "PATCH_LISTINGS_ITEM_VALIDATION_PREVIEW" : "PATCH_LISTINGS_ITEM"
+    }));
+    // Amazon checks the change first without saving it.
+    await send("VALIDATION_PREVIEW");
+    amazonResponse = await send();
   } catch (error) {
     const message = describeAmazonError(error);
     await recordSafetyAuditEvent({

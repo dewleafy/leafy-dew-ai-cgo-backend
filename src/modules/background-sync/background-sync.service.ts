@@ -2,6 +2,7 @@ import { runLoopCheck } from "../loop/loop.service";
 import { runScheduledWeek } from "../weekly/week.service";
 import { recordPickups } from "../pickup-check/pickup.service";
 import { runWeeklyPrepare } from "../weekly/prepare.service";
+import { runAutopilot } from "../weekly/autopilot.service";
 import { repairGstInProfit, repairPackagingInProfit } from "../product-economics/product-economics.service";
 import { runAdCare } from "../ad-care/ad-care.service";
 import { runAutoBids } from "../loop/autobid.service";
@@ -650,10 +651,11 @@ async function runBackgroundAmazonSync(sellerId: string = DEFAULT_SELLER_ID): Pr
     const prepareSummary = await runWeeklyPrepare(sellerId).catch((error) => { logger.warn("Weekly writing failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Weekly writing skipped."; });
     await repairPackagingInProfit(sellerId).catch((error) => { logger.warn("Packaging correction failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return 0; });
     await repairGstInProfit(sellerId).catch((error) => { logger.warn("GST correction failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return 0; });
+    const autopilotSummary = await runAutopilot(sellerId);
     const adCareSummary = await runAdCare(sellerId).catch((error) => { logger.warn("Ad care failed.", { message: error instanceof Error ? error.message : "Unknown error" }); return "Ad care skipped."; });
     const autoBidSummary = await runScheduledAutoBids(sellerId);
     lastRunAt = new Date().toISOString();
-    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${trafficSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary} ${pickupSummary} ${weekSummary} ${prepareSummary} ${adCareSummary}`;
+    lastRunSummary = `${listingsSummary} ${attributesSummary} ${searchTermSummary} ${advertisedProductSummary} ${dailyOrchestratorSummary} ${daypartingSummary} ${freshnessSummary} ${healthSummary} ${settlementSummary} ${returnsSummary} ${ordersSummary} ${trafficSummary} ${recoverySummary} ${loopSummary} ${autoBidSummary} ${pickupSummary} ${weekSummary} ${prepareSummary} ${autopilotSummary} ${adCareSummary}`;
     logger.info("Background Amazon sync completed.", { summary: lastRunSummary });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
