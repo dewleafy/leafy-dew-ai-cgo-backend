@@ -491,8 +491,8 @@ export async function getOrderEconomics(input: {
           // Amazon has not given a price yet, so there is nothing to work out.
           profitBeforeAds = 0;
         } else {
-          // Fees without GST (it is a credit) plus packaging and the return reserve.
-          const feesAndReserve = (costs.nonAdCost - costs.gstOnAmazonFees) * quantityOrdered;
+          // nonAdCost already holds no GST; packaging is added here.
+          const feesAndReserve = costs.nonAdCost * quantityOrdered;
           profitBeforeAds = roundTwo(netRevenueExGst(itemRevenue, itemTax) - feesAndReserve - costs.packagingCost * quantityOrdered);
         }
       }

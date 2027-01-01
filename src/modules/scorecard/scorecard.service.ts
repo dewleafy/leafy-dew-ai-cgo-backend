@@ -142,7 +142,7 @@ export async function getScorecard(sellerId: string, daysInput = 30) {
       profitBasis = "SETTLED";
     } else if (eco && eco.landedCost > 0 && eco.sellingPrice > 0) {
       price = eco.sellingPrice;
-      profitBeforeAds = r2(netRevenueExGst(eco.sellingPrice, 0) - (eco.nonAdCost - eco.gstOnAmazonFees) - eco.packagingCost);
+      profitBeforeAds = r2(netRevenueExGst(eco.sellingPrice, 0) - eco.nonAdCost - eco.packagingCost);
       profitBasis = "ESTIMATE";
     }
 

@@ -1,5 +1,6 @@
 import { RETURN_KEY_COLUMNS, StoredReturn, uniqueReturns } from "../returns/unique-returns";
 import { supabase } from "../../db/supabase";
+import { isFeeGstLine } from "../order-economics/order-profit";
 import { ensureActionLedgerAction } from "../action-ledger/action-ledger.service";
 import { MoneyBrandFilter, MoneyProductRow, MoneyRupeeSplit, MoneySummaryResponse, MoneyTotals } from "./money.types";
 
@@ -8,8 +9,8 @@ import { MoneyBrandFilter, MoneyProductRow, MoneyRupeeSplit, MoneySummaryRespons
 //
 // What counts as income or cost (same convention as the profit calculator):
 // - Counted: product price (Principal), promo rebates, closing fee, refund commission, Easy Ship charge,
-//   postage, cancellation charges, and the GST on those fees (treated as a cost, to stay on the safe side).
-// - Not counted: GST collected from buyers (Product Tax) and TCS. They pass through the account
+//   postage and cancellation charges, all without GST.
+// - Not counted: GST of any kind (on the sale or on Amazon fees, both claimed or passed on) and TCS. They pass through the account
 //   (TCS is reclaimed later), so they are not profit or loss. They do appear in "cash movement".
 // - Ad spend is counted on the day it was spent, from Amazon Ads' daily reports (the invoice lines in the
 //   settlement arrive weeks later). If there are no ad reports for the window, the settlement's
@@ -38,7 +39,7 @@ type CostRow = {
 
 const CAVEATS = [
   "Numbers come from Amazon's settlement lines. An order that was sold in this window but is settled later does not show yet, and a refund that is paid out after the window is not counted here.",
-  "GST collected from buyers and TCS are left out of profit. Amazon fees include their GST, counted as a cost.",
+  "GST is not part of profit: GST collected from buyers, GST on Amazon fees (claimed back) and TCS are all left out.",
   "A returned unit is counted as back in stock: only the repackaging cost (Rs 10 unless set otherwise) is lost. Damaged returns that Amazon repays through a SAFE-T claim are not tracked yet.",
   "Ad spend is counted on the day it was spent, from your Amazon Ads reports. Per-product ad spend only covers ads Amazon tags to a product, so product ads can add up to a little less than the account total.",
   "A product with no product cost shows \"Needs cost\" instead of a guessed profit."
@@ -180,7 +181,7 @@ type ProductAcc = {
 
 function accountLabel(description: string): string {
   const d = description.toLowerCase();
-  if (d.includes("cancellation")) return "Order cancellation charges (with GST)";
+  if (d.includes("cancellation")) return "Order cancellation charges (without GST)";
   if (d.includes("debt adjustment")) return "Debt adjustment";
   if (d.includes("fee adjustment")) return "Fee adjustment";
   return description || "Other account charges";
@@ -231,9 +232,11 @@ export function buildMoneySummaryFromLines(input: {
     const amountType = l.amount_type ?? "";
     const description = l.amount_description ?? "";
 
-    if (amountType === "Cost of Advertising") { adSpend += -amount; continue; }
+    // The invoice line includes 18% GST, which is claimed back, so only the ad charge is a cost.
+    if (amountType === "Cost of Advertising") { adSpend += -amount / 1.18; continue; }
     if (description === "Payable to Amazon") continue; // a transfer, not profit or loss
     if (amountType === "ItemTCS" || description === "Product Tax" || description === "Product tax discount") continue;
+    if (isFeeGstLine(description)) continue; // claimed back, so neither a cost nor profit
 
     // Which product does this line belong to?
     let targets: Array<[string, number]> = [];
