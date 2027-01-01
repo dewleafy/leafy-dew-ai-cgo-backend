@@ -1,4 +1,5 @@
 import { supabase } from "../../db/supabase";
+import { env } from "../../config/env";
 
 // Learns a product's real Easy Ship shipping fee from Amazon settlement lines (amazon_sp_settlements),
 // so the calculator can use what Amazon actually charged instead of a guess.
@@ -20,7 +21,7 @@ export type LearnedSettlementFees = {
 const MIN_CLEAN_ORDERS = 3;
 
 export function isSettlementFeeLearningOn(): boolean {
-  return (process.env.SETTLEMENT_FEE_LEARNING ?? "").trim().toLowerCase() === "on";
+  return (env.SETTLEMENT_FEE_LEARNING ?? "").trim().toLowerCase() === "on";
 }
 
 function median(values: number[]): number {

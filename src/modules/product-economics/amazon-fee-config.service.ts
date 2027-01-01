@@ -26,7 +26,7 @@ export type ReferralFeeTier = { maxPrice: number; percent: number };
 export type ClosingFeeTier = { maxPrice: number; fee: number };
 export type ReferralFeeConfidence = "CONFIRMED" | "UNVERIFIED_LEGACY";
 
-type ReferralCategoryConfig = { tiers: ReferralFeeTier[]; confidence: ReferralFeeConfidence };
+type _ReferralCategoryConfig = { tiers: ReferralFeeTier[]; confidence: ReferralFeeConfidence };
 
 const INF = Number.POSITIVE_INFINITY;
 

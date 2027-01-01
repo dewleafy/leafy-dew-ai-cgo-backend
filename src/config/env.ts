@@ -52,7 +52,15 @@ const envSchema = z.object({
   // lifestyle-photo / image-quality rubric. Defaults to OPENAI_MODEL itself (most current chat
   // models accept image content parts under the same model id) -- set this separately only if
   // OPENAI_MODEL ever stops accepting image input and a dedicated vision model id is needed.
-  OPENAI_VISION_MODEL: z.string().min(1).optional()
+  OPENAI_VISION_MODEL: z.string().min(1).optional(),
+  // --- Optional vars used by specific modules (safe to omit) ---
+  DB_CACHE_MS: z.coerce.number().int().nonnegative().optional(),
+  FONTCONFIG_FILE: z.string().optional(),
+  INSTAGRAM_ACCESS_TOKEN: z.string().optional(),
+  INSTAGRAM_GRAPH_VERSION: z.string().optional(),
+  INSTAGRAM_PUBLISH_ENABLED: z.string().optional(),
+  INSTAGRAM_USER_ID: z.string().optional(),
+  SETTLEMENT_FEE_LEARNING: z.string().optional(),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);

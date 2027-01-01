@@ -13,7 +13,7 @@ import {
 
 type ProductPassportReadiness = NonNullable<Awaited<ReturnType<typeof getProductPassportReadinessById>>>;
 
-function toNumber(value: unknown): number {
+function _toNumber(value: unknown): number {
   const numeric = Number(value ?? 0);
   return Number.isFinite(numeric) ? numeric : 0;
 }

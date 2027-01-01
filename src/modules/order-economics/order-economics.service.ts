@@ -464,7 +464,7 @@ export async function getOrderEconomics(input: {
       const economics = (skuKey ? economicsBySku.get(skuKey) : undefined) ?? (asinKey ? economicsByAsin.get(asinKey) : undefined) ?? null;
       const hasUsableCostData = Boolean(economics) && economics!.profitDataStatus === "AVAILABLE";
       const nonAdCostPerUnit = hasUsableCostData ? economics!.nonAdCost : null;
-      const nonAdCostTotal = nonAdCostPerUnit !== null ? roundTwo(nonAdCostPerUnit * quantityOrdered) : null;
+      const _nonAdCostTotal = nonAdCostPerUnit !== null ? roundTwo(nonAdCostPerUnit * quantityOrdered) : null;
       const feeBreakdownPerUnit = hasUsableCostData ? buildFeeBreakdown(economics!, 1) : null;
       const feeBreakdownTotal = hasUsableCostData ? buildFeeBreakdown(economics!, quantityOrdered) : null;
       const imageUrl = (skuKey ? imageBySku.get(skuKey) : undefined) ?? (asinKey ? imageByAsin.get(asinKey) : undefined) ?? null;

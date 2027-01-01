@@ -2,7 +2,7 @@
 // that lose money. It never raises a bid or a budget. Every change is recorded first and can be undone.
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
-import { readTargetBids, writeTargetBid } from "../amazon-ads/amazon-ads-bids.client";
+import { writeTargetBid } from "../amazon-ads/amazon-ads-bids.client";
 import { addNegativeKeyword, addNegativeProduct, productAdEnabled, removeNegativeKeyword, removeNegativeProduct, setProductAdState } from "../amazon-ads/amazon-ads-writes.client";
 import { candidates as bidCandidates } from "../loop/autobid.service";
 import { LoopError } from "../loop/loop.service";

@@ -5,7 +5,6 @@ import { createSignedState, verifySignedState } from "../../utils/encryption";
 import {
   AmazonAdsConfigCheck,
   AmazonAdsOAuthState,
-  AmazonAdsRegion,
   AmazonAdsTokenResponse
 } from "./amazon-ads.types";
 

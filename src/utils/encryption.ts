@@ -79,5 +79,9 @@ export function verifySignedState<T extends Record<string, unknown>>(state: stri
     throw new Error("Invalid OAuth state signature.");
   }
 
-  return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T;
+  try {
+    return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T;
+  } catch {
+    throw new Error("Invalid OAuth state payload.");
+  }
 }

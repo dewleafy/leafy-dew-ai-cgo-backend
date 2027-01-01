@@ -70,7 +70,7 @@ type ProductReadiness = {
   warnings: string[];
 };
 
-function toNumberOrNull(value: unknown): number | null {
+function _toNumberOrNull(value: unknown): number | null {
   if (value === null || value === undefined || value === "") {
     return null;
   }

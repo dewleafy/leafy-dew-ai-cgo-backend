@@ -82,7 +82,7 @@ import { asyncHandler } from "./utils/async-handler";
 import { logger } from "./utils/logger";
 
 const app = express();
-const port = Number(process.env.PORT) || 3000;
+const port = env.PORT;
 const allowedCorsOrigins = new Set<string>([
   "http://localhost:5173",
   "http://localhost:5174",
@@ -171,8 +171,8 @@ app.get("/health", (_req: Request, res: Response) => {
 });
 
 app.get("/api/system/config-check", (_req: Request, res: Response) => {
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const supabaseUrl = env.SUPABASE_URL;
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
 
   res.json({
     supabaseUrlPresent: Boolean(supabaseUrl),
