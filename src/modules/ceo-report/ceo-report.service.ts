@@ -3,7 +3,7 @@ import { env } from "../../config/env";
 import { logger } from "../../utils/logger";
 import { getAmazonSpSalesSummary } from "../amazon-sp/amazon-sp.service";
 import { ProductEconomicsRow, ProductProfitStatus } from "../product-economics/product-economics.types";
-import { AiRecommendationRow, AiRecommendationStatus } from "../recommendations/recommendations.types";
+import { AiRecommendationRow } from "../recommendations/recommendations.types";
 
 type BusinessStatus = "GOOD" | "WATCH" | "RISK";
 type ProfitDataStatus = "AVAILABLE" | "MISSING" | "MISSING_COST_DATA" | "INCOMPLETE" | "PARTIAL";

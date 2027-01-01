@@ -1,17 +1,17 @@
 import { addNegativeKeyword, addNegativeProduct } from "../amazon-ads/amazon-ads-writes.client";
 import axios from "axios";
-import { env } from "../../config/env";
+import { env as _env } from "../../config/env";
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
 import { getActionLedgerById } from "../action-ledger/action-ledger.service";
 import { transitionActionState } from "../action-ledger/action-workflow.service";
 import { getSafetyControlSettings } from "../safety-control/safety-control.service";
-import { getAmazonAdsAccessToken } from "../amazon-ads/amazon-ads-token.service";
+import { getAmazonAdsAccessToken as _getAmazonAdsAccessToken } from "../amazon-ads/amazon-ads-token.service";
 import { getFirstAmazonAdsProfile } from "../amazon-ads/amazon-ads-profile.service";
 import { AmazonAdsRegion } from "../amazon-ads/amazon-ads.types";
 import { PpcExecutionError, PpcExecutionResult, PpcExecutionTargetType } from "./ppc-execution.types";
 
-const AMAZON_ADS_API_ENDPOINTS: Record<AmazonAdsRegion, string> = {
+const _AMAZON_ADS_API_ENDPOINTS: Record<AmazonAdsRegion, string> = {
   NA: "https://advertising-api.amazon.com",
   EU: "https://advertising-api-eu.amazon.com",
   FE: "https://advertising-api-fe.amazon.com"
@@ -39,7 +39,7 @@ function describeAmazonError(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown Amazon Ads error.";
 }
 
-async function loadAmazonExecutionContext(sellerId: string): Promise<{
+async function _loadAmazonExecutionContext(sellerId: string): Promise<{
   connectionId: string;
   region: AmazonAdsRegion;
   profileId: string;

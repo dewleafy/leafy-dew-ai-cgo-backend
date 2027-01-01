@@ -590,7 +590,7 @@ async function getTableStats(table: string, sellerId: string): Promise<{ count: 
   return { count: count ?? 0, lastSyncedAt: latest };
 }
 
-function extractListings(response: unknown): { items: ListingSyncItem[]; nextToken?: string } {
+function _extractListings(response: unknown): { items: ListingSyncItem[]; nextToken?: string } {
   const payload = response && typeof response === "object" ? (response as Record<string, unknown>) : {};
   const rawItems = Array.isArray(payload.items) ? payload.items : [];
   const pagination = payload.pagination && typeof payload.pagination === "object" ? payload.pagination as Record<string, unknown> : {};
@@ -703,7 +703,7 @@ function parseListingReportText(text: string): { listings: ListingSyncItem[]; sk
   let skippedCount = 0;
 
   for (const [rowOffset, line] of lines.slice(1).entries()) {
-    const rowIndex = rowOffset + 1;
+    const _rowIndex = rowOffset + 1;
     const cells = splitTabDelimitedLine(line);
     const row: Record<string, string> = {};
 
@@ -2307,7 +2307,7 @@ function parseReturnsReportText(text: string): ReturnsReportParsedResult {
 
   const seenItems = new Map<string, number>();
   for (const [rowOffset, line] of lines.slice(1).entries()) {
-    const rowIndex = rowOffset + 1;
+    const _rowIndex = rowOffset + 1;
     const cells = splitTabDelimitedLine(line);
     const row: Record<string, string> = {};
 
@@ -3374,7 +3374,7 @@ export async function createDailyAmazonSpSyncJobs(sellerIdInput: string) {
 }
 
 async function saveSalesTrafficReport(job: AmazonSpReportJobRow, reportText: string) {
-  const parsed = JSON.parse(reportText) as {
+  let parsed: {
     reportSpecification?: { dataStartTime?: string; dataEndTime?: string };
     salesAndTrafficByAsin?: Array<{
       parentAsin?: string;
@@ -3384,6 +3384,12 @@ async function saveSalesTrafficReport(job: AmazonSpReportJobRow, reportText: str
       trafficByAsin?: { sessions?: number; pageViews?: number; buyBoxPercentage?: number; unitSessionPercentage?: number };
     }>;
   };
+  try {
+    parsed = JSON.parse(reportText);
+  } catch {
+    logger.warn("saveSalesTrafficReport: could not parse report JSON", { jobId: job.id });
+    return;
+  }
   const windowStart = (parsed.reportSpecification?.dataStartTime ?? job.data_start_time ?? "").slice(0, 10) || null;
   const windowEnd = (parsed.reportSpecification?.dataEndTime ?? job.data_end_time ?? "").slice(0, 10) || null;
   const snapshotDate = windowEnd ?? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);

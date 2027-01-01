@@ -1,11 +1,12 @@
 import axios from "axios";
 import { createSocialContentLogEntry } from "../social-content-log/social-content-log.service";
+import { env } from "../../config/env";
 
 // Publishes one photo to the connected Instagram professional account through the Instagram API
 // (Facebook Login for Business / system-user token). Only runs when INSTAGRAM_PUBLISH_ENABLED=true.
 // The token is read from INSTAGRAM_ACCESS_TOKEN and is never logged or returned.
 
-const GRAPH_VERSION = process.env.INSTAGRAM_GRAPH_VERSION?.trim() || "v27.0";
+const GRAPH_VERSION = env.INSTAGRAM_GRAPH_VERSION?.trim() || "v27.0";
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
 
 export type InstagramStatus = {
@@ -18,9 +19,9 @@ export type InstagramStatus = {
 };
 
 function getConfig() {
-  const token = process.env.INSTAGRAM_ACCESS_TOKEN?.trim() ?? "";
-  const userId = process.env.INSTAGRAM_USER_ID?.trim() ?? "";
-  const publishEnabled = process.env.INSTAGRAM_PUBLISH_ENABLED?.trim().toLowerCase() === "true";
+  const token = env.INSTAGRAM_ACCESS_TOKEN?.trim() ?? "";
+  const userId = env.INSTAGRAM_USER_ID?.trim() ?? "";
+  const publishEnabled = env.INSTAGRAM_PUBLISH_ENABLED?.trim().toLowerCase() === "true";
   return { token, userId, publishEnabled };
 }
 

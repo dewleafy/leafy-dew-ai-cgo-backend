@@ -56,7 +56,7 @@ function cleanText(value: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
-function toNumber(value: unknown, fallback: number): number {
+function _toNumber(value: unknown, fallback: number): number {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : fallback;
 }

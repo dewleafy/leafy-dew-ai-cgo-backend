@@ -400,7 +400,7 @@ export async function getActionLedgerById(id: unknown): Promise<SafeActionLedger
   );
 
   if (error) {
-    console.warn("Could not load action ledger row by RPC.", {
+    logger.warn("Could not load action ledger row by RPC.", {
       id: cleanId,
       message: error.message,
       code: error.code
@@ -621,7 +621,7 @@ export async function updateActionLedgerApprovalState(input: {
   );
 
   if (error) {
-    console.warn("Could not update action ledger row by RPC.", {
+    logger.warn("Could not update action ledger row by RPC.", {
       id: cleanId,
       message: error.message,
       code: error.code

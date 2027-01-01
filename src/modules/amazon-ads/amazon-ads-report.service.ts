@@ -182,7 +182,8 @@ function parseGzipJsonRows(buffer: Buffer): RawCampaignMetricRow[] {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as RawCampaignMetricRow);
+      .map((line) => { try { return JSON.parse(line) as RawCampaignMetricRow; } catch { return null; } })
+      .filter((r): r is RawCampaignMetricRow => r !== null);
   }
 
   return [];

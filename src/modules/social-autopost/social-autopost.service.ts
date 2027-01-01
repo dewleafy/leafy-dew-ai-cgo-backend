@@ -1,5 +1,6 @@
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
+import { env } from "../../config/env";
 import { publishInstagramPost } from "../instagram-publish/instagram-publish.service";
 import { syncComments } from "../social-comments/social-comments.service";
 import { prepareUpcomingMedia } from "../creative-studio/creative-studio.service";
@@ -47,7 +48,7 @@ export async function getAutopostSettings(sellerId = SELLER) {
     shadowDays: days,
     shadowDaysRequired: SHADOW_DAYS_REQUIRED,
     liveAllowed: days >= SHADOW_DAYS_REQUIRED,
-    publishSwitchOn: process.env.INSTAGRAM_PUBLISH_ENABLED?.trim().toLowerCase() === "true"
+    publishSwitchOn: env.INSTAGRAM_PUBLISH_ENABLED?.trim().toLowerCase() === "true"
   };
 }
 
