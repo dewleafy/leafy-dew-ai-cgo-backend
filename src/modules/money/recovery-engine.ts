@@ -2,6 +2,8 @@ import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
 import { getAdRules, type AdRules } from "./money.service";
 import { buildRecoveryPlans, loadRecoveryInputs, MIN_STOCK_TO_START, type RecoveryPlan } from "./recovery";
+import { pauseSkuAds } from "../ad-care/ad-care.service";
+import { autopilotOn } from "../weekly/autopilot-state";
 
 // Sales recovery engine. Runs by itself once a day. It opens a plan for a product that is not selling,
 // checks it on day 2, 4 and 7, moves to the next step when the first one is not working, and closes it.
@@ -69,7 +71,8 @@ async function measureSince(sellerId: string, sku: string, startedAt: string): P
   return { days, orders, adImpr, adClicks, adCost };
 }
 
-function wouldDo(step: { action: string } | undefined): string {
+function wouldDo(step: { action: string } | undefined, live = false): string {
+  if (live) return step ? `Next step: ${step.action}` : "No further step.";
   return step ? `Trial mode: would do "${step.action}" (nothing was sent to Amazon).` : "Trial mode: no further step.";
 }
 
@@ -80,6 +83,14 @@ export async function runSalesRecoveryCycle(sellerId: string, force = false): Pr
     if ((data ?? []).length > 0) return "Sales recovery: already ran in the last 20 hours, skipped.";
   }
   const rules = await getAdRules(sellerId);
+  // With automatic mode on, the one Amazon change recovery makes (pausing an ad that sells nothing) is done.
+  const live = await autopilotOn(sellerId);
+  const mode = live ? "LIVE" : RECOVERY_MODE;
+  const pauseOrRecord = async (p: PlanRow, cp: number, would: string) => {
+    if (!live) { await event(sellerId, p.id, p.sku, cp, "WOULD_DO", would); return; }
+    const paused = await pauseSkuAds(sellerId, p.sku, "Recovery plan: no order after spending past the limit.").catch(() => 0);
+    await event(sellerId, p.id, p.sku, cp, "DONE", paused ? `Paused ${paused} ad(s) on this product. Undo it under Automatic ad care.` : "No running ad to pause on this product.");
+  };
   let checked = 0, opened = 0, closed = 0;
 
   // 1. check active plans
@@ -99,14 +110,14 @@ export async function runSalesRecoveryCycle(sellerId: string, force = false): Pr
       const next = p.step_index + 1;
       update = { ...update, step_index: next };
       await event(sellerId, p.id, p.sku, cp, "STEP_CHANGE", `Now on step ${next + 1}: ${steps[next]?.action ?? ""}`);
-      await event(sellerId, p.id, p.sku, cp, "WOULD_DO", wouldDo(steps[next]));
+      await event(sellerId, p.id, p.sku, cp, "WOULD_DO", wouldDo(steps[next], live));
     } else if (dec.decision === "STOP_SPEND") {
-      await event(sellerId, p.id, p.sku, cp, "WOULD_DO", "Trial mode: would pause the ad on this product (nothing was sent to Amazon).");
+      await pauseOrRecord(p, cp, "Trial mode: would pause the ad on this product (nothing was sent to Amazon).");
       update = { ...update, step_index: Math.min(p.step_index + 1, Math.max(steps.length - 1, 0)) };
     } else if (dec.decision === "SUCCESS" || dec.decision === "FAIL") {
       update = { ...update, status: dec.decision === "SUCCESS" ? "SUCCEEDED" : "FAILED", closed_at: new Date().toISOString(), close_reason: dec.message };
       closed += 1;
-      if (dec.decision === "FAIL") await event(sellerId, p.id, p.sku, cp, "WOULD_DO", "Trial mode: would pause the ad on this product and ask you whether to keep selling it.");
+      if (dec.decision === "FAIL") await pauseOrRecord(p, cp, "Trial mode: would pause the ad on this product and ask you whether to keep selling it.");
     }
     await supabase.from("sales_recovery_plans").update(update).eq("id", p.id);
   }
@@ -128,18 +139,18 @@ export async function runSalesRecoveryCycle(sellerId: string, force = false): Pr
       if (opened >= room && c.case !== "FADING" && c.case !== "STOPPED_SELLING") continue;
       if (!i || activeSkus.has(c.sku) || (i.quantity ?? 0) < MIN_STOCK_TO_START) continue;
       const { data: ins, error } = await supabase.from("sales_recovery_plans").insert({
-        seller_id: sellerId, sku: c.sku, name: c.name, case_type: c.case, mode: RECOVERY_MODE,
+        seller_id: sellerId, sku: c.sku, name: c.name, case_type: c.case, mode,
         baseline: { adImprPerDay: i.adImpr7 / 7, adClicksPerDay: i.adClicks7 / 7, adCostPerDay: i.adCost7 / 7 },
         plan: { steps: c.steps, checkpoints: c.checkpoints, headline: c.headline, factors: c.factors }
       }).select("id").single();
       if (error || !ins) continue; // unique index: already has an active plan
       opened += 1;
       await event(sellerId, ins.id, c.sku, 0, "STARTED", `${c.headline}. Plan opened with ${c.steps.length} step${c.steps.length === 1 ? "" : "s"}.`);
-      await event(sellerId, ins.id, c.sku, 0, "WOULD_DO", wouldDo(c.steps[0]));
+      await event(sellerId, ins.id, c.sku, 0, "WOULD_DO", wouldDo(c.steps[0], live));
     }
   }
 
-  const summary = `Sales recovery (${RECOVERY_MODE}): ${plans.length} active plan(s) looked at, ${checked} checked, ${closed} closed, ${opened} opened.`;
+  const summary = `Sales recovery (${mode}): ${plans.length} active plan(s) looked at, ${checked} checked, ${closed} closed, ${opened} opened.`;
   await event(sellerId, null, null, null, "DAILY_RUN", summary);
   return summary;
 }
@@ -157,7 +168,7 @@ export async function getActiveRecovery(sellerId: string): Promise<{ mode: strin
   }
   const { data: first } = await supabase.from("sales_recovery_plans").select("created_at").eq("seller_id", sellerId).order("created_at", { ascending: true }).limit(1);
   return {
-    mode: RECOVERY_MODE,
+    mode: (await autopilotOn(sellerId)) ? "LIVE" : RECOVERY_MODE,
     trialStartedAt: (first ?? [])[0] ? (first as Array<{ created_at: string }>)[0].created_at : null,
     plans: plans.map((p) => ({ ...p, day: Math.floor((Date.now() - new Date(p.started_at).getTime()) / DAY), events: byPlan.get(p.id) ?? [] }))
   };

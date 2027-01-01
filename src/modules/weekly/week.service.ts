@@ -4,6 +4,7 @@ import { ensureActionLedgerAction } from "../action-ledger/action-ledger.service
 import { createActionForListingDraft } from "../listing-drafts/listing-drafts.service";
 import { executeListingContentAction } from "../listing-execution/listing-execution.service";
 import { closeTest, LoopError, startTest, checkTests, trialFinished } from "../loop/loop.service";
+import { adCareOn } from "../ad-care/ad-care.service";
 import { getAutoStatus } from "../loop/autobid.service";
 import { getSafetyControlSettings } from "../safety-control/safety-control.service";
 import { getDecisions } from "../scorecard/decide.service";
@@ -116,7 +117,8 @@ async function build(sellerId: string): Promise<Item[]> {
   }
 
   // 4. The one automatic step, once its trial is over.
-  if (trialDone && !auto.locks.switchedOn) {
+  // Ad care lowers bids itself, so there is nothing to review when it is on.
+  if (trialDone && !auto.locks.switchedOn && !(await adCareOn(sellerId))) {
     items.push({ key: "bids:review", mode: "YOU", type: "BIDS", rank: 950, status: "OPEN", title: "Automatic bid lowering is ready to review", why: "The two-week record-only trial has finished.", what: "Open Results, read what it would have done, then switch it on if you agree.", button: "I have reviewed it" });
   }
   return pickItems(items);
@@ -317,6 +319,17 @@ async function sendDraft(sellerId: string, draftId: string): Promise<void> {
   const { actionId } = await createActionForListingDraft(draftId);
   const result = await executeListingContentAction({ sellerId, actionId, actor: "founder" });
   if (result.mode !== "EXECUTED") throw new LoopError(400, result.message);
+}
+
+// Puts back what was there before a title that automatic mode sent.
+export async function undoSentTitle(sellerId: string, key: string): Promise<string> {
+  const { data, error } = await supabase.from("experiments").select("before_metrics").eq("seller_id", sellerId).eq("engine_key", KEY).order("created_at", { ascending: false }).limit(12);
+  if (error) throw new Error("Could not load earlier lists.");
+  const item = (data ?? []).flatMap((r) => (r.before_metrics as { items: Item[] }).items).find((i) => i.key === key && i.type === "TITLE" && i.status === "DONE");
+  if (!item) throw new LoopError(404, "That change was not found.");
+  const test = (await testMeta(sellerId)).find((t) => t.asin === item.asin && t.before_metrics.previous === item.oldText);
+  if (!test) throw new LoopError(404, "The record of the old title was not found.");
+  return carryOut(sellerId, { ...item, type: "UNDO", mode: "APP", testId: test.id, why: "You asked to undo it.", newText: item.oldText, newBullets: test.before_metrics.previousBullets }, "");
 }
 
 async function carryOut(sellerId: string, item: Item, previous: string): Promise<string> {

@@ -161,6 +161,28 @@ export async function runAdCare(sellerId: string): Promise<string> {
   return `Ad care: ${done} change(s) made${failed ? `, ${failed} refused` : ""}.`;
 }
 
+// Used by sales recovery: pauses this product's running ads, recorded here so each can be undone.
+export async function pauseSkuAds(sellerId: string, sku: string, reason: string): Promise<number> {
+  const row = await findRow(sellerId);
+  if (!row?.on || !(await ppcLiveOn(sellerId))) return 0;
+  const { data, error } = await supabase.from("amazon_ads_advertised_product_daily_metrics").select("ad_id, campaign_name").eq("seller_id", sellerId).eq("advertised_sku", sku).gte("report_date", daysAgo(14)).limit(500);
+  if (error) throw new Error("Could not load this product's ads.");
+  const ads = new Map((data ?? []).filter((r) => r.ad_id).map((r) => [String(r.ad_id), String(r.campaign_name ?? "")]));
+  // The same daily limit as the rest of ad care.
+  const today = await supabase.from("experiment_events").select("id").eq("experiment_id", row.id).in("event_type", ["SENDING", "CHANGED"]).gte("created_at", `${indiaDay()}T00:00:00+05:30`);
+  if (today.error) throw new Error("Could not check today's limit.");
+  let paused = 0;
+  for (const [adId, campaign] of ads) {
+    if ((today.data ?? []).length + paused >= RULES.perDay) break;
+    if (!(await productAdEnabled(sellerId, adId).catch(() => false))) continue;
+    const change = { kind: "PAUSE_AD", key: `recovery|${adId}`, adId, label: `Pause the ad for ${sku} in ${campaign}`, evidence: reason, spend: 0 } as unknown as AnyChange;
+    const eventId = await addEvent(sellerId, row.id, change);
+    try { await setProductAdState(sellerId, adId, "PAUSED"); await mark(eventId, "CHANGED"); paused += 1; }
+    catch (error) { await mark(eventId, "FAILED", { ...change, problem: error instanceof Error ? error.message.slice(0, 300) : "unknown" }); }
+  }
+  return paused;
+}
+
 // What happened in the week after an ad was paused, against the week before.
 async function followUps(sellerId: string, log: Event[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
