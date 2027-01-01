@@ -3,6 +3,8 @@
 import { supabase } from "../../db/supabase";
 import { logger } from "../../utils/logger";
 import { setAdCare } from "../ad-care/ad-care.service";
+import { setAuto } from "../loop/autobid.service";
+import { setAutopostMode } from "../social-autopost/social-autopost.service";
 import { checkDraftText } from "../listing-compliance/draft-checks";
 import { sendMainImage } from "../listing-execution/listing-image.service";
 import { patchSafetyControlSettings } from "../safety-control/safety-control.service";
@@ -34,7 +36,12 @@ export async function setAutopilot(sellerId: string, on: boolean): Promise<void>
     sellerId,
     patch: { listingLiveExecutionEnabled: on, imageLiveExecutionEnabled: on, actor: "founder", note: `Automatic mode switched ${on ? "on" : "off"} by the owner.` }
   });
-  if (on) await setPrepare(sellerId, true);
+  await setPrepare(sellerId, on);
+  if (!on) {
+    // Stop everything also means the other automatic switches.
+    await setAuto(sellerId, { switchedOn: false });
+    await setAutopostMode("OFF", sellerId);
+  }
 }
 
 // A new title goes by itself only when both texts pass every check with nothing to look at.
