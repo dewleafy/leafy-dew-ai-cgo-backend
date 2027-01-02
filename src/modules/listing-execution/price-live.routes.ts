@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../../utils/async-handler";
+import { supabase } from "../../db/supabase";
 import { approvePriceChange, proposePriceChange, undoPriceChange } from "./price-live-actions.service";
 
 export const priceLiveRouter = Router();
@@ -32,4 +33,20 @@ priceLiveRouter.post("/undo", asyncHandler(async (req: Request, res: Response) =
   try {
     res.json(await undoPriceChange({ sellerId: sellerOf(req), actionId: String(req.body?.actionId ?? "") }));
   } catch (error) { fail(res, error); }
+}));
+
+// Price changes for the approval list (newest first). Read only.
+priceLiveRouter.get("/pending", asyncHandler(async (req: Request, res: Response) => {
+  const { data, error } = await supabase
+    .from("action_ledger")
+    .select("id, sku, title, state, approval_status, payload, rollback_snapshot, created_at")
+    .eq("seller_id", sellerOf(req))
+    .eq("action_type", "PRICE_CHANGE")
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (error) {
+    res.status(500).json({ ok: false, message: "Could not load price changes." });
+    return;
+  }
+  res.json({ ok: true, rows: data ?? [] });
 }));
