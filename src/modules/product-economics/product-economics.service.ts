@@ -571,6 +571,11 @@ export function calculateProductEconomics(input: ProductEconomicsInput): Product
   const otherFees = roundTwo(manualOtherFees + hiddenOtherFee);
   const totalAmazonFees = roundTwo(referralFee.amount + closingFee + shippingFee + pickAndPackFee + storageFee + otherFees);
   const gstOnAmazonFees = roundTwo(totalAmazonFees * (amazonFeeGstRatePercent / 100));
+  // Settlement-only fees: what Amazon ACTUALLY deducts per-order.
+  // otherFees (manual other_cost_per_unit + hidden_other_fee) are the seller's own costs
+  // and are NOT deducted by Amazon from the settlement payout.
+  const amazonDeductedFees = roundTwo(referralFee.amount + closingFee + shippingFee + pickAndPackFee + storageFee);
+  const gstOnAmazonDeductedFees = roundTwo(amazonDeductedFees * (amazonFeeGstRatePercent / 100));
   const netRevenueBeforeGst = sellingPrice > 0 ? roundTwo(sellingPrice / (1 + productGstRatePercent / 100)) : null;
   const outputGstOnSale = netRevenueBeforeGst === null ? null : roundTwo(sellingPrice - netRevenueBeforeGst);
   const hasMissingCostBasis =
@@ -604,7 +609,7 @@ export function calculateProductEconomics(input: ProductEconomicsInput): Product
   // founder's Excel profit calculator this week: Amazon Settlement is what actually lands in the
   // bank (after TCS withholding), which is different from true economic profit (which credits
   // TCS back, since it's a reclaimable tax credit, not a real expense).
-  const amazonSettlementEstimate = sellingPrice > 0 ? roundTwo(sellingPrice - totalAmazonFees - gstOnAmazonFees) : null;
+  const amazonSettlementEstimate = sellingPrice > 0 ? roundTwo(sellingPrice - amazonDeductedFees - gstOnAmazonDeductedFees) : null;
   const tcsAmount = netRevenueBeforeGst === null ? 0 : roundTwo(netRevenueBeforeGst * (tcsPercent / 100));
   const realCashToday = amazonSettlementEstimate === null ? null : roundTwo(amazonSettlementEstimate - tcsAmount);
   const maxAllowableAdSpend = netProfitBeforeAds === null ? 0 : netProfitBeforeAds - targetProfit;
