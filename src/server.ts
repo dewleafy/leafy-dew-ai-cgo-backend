@@ -115,6 +115,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// Owner picture uploads arrive as base64 (up to 5 MB picture), so only these paths get a bigger body limit.
+app.use("/api/product-media/owner-picture", express.json({ limit: "8mb" }));
 app.use(express.json());
 
 // Founder login. /api/auth/* stays open; everything else under /api needs a token once
