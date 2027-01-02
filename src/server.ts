@@ -56,6 +56,7 @@ import { ppcExecutionRoutes } from "./modules/ppc-execution/ppc-execution.routes
 import { productEconomicsRouter } from "./modules/product-economics/product-economics.routes";
 import { listAmazonSpListingsController } from "./modules/amazon-sp/amazon-sp.controller";
 import { productMediaRouter } from "./modules/product-media/product-media.routes";
+import { priceLiveRouter } from "./modules/listing-execution/price-live.routes";
 import { productPassportRoutes } from "./modules/product-passports/product-passports.routes";
 import { productionHealthRouter } from "./modules/production-health/production-health.routes";
 import { maintenanceRouter } from "./modules/maintenance/maintenance.routes";
@@ -275,6 +276,7 @@ app.use("/api/strategy", strategyRouter);
 app.use("/api/ppc-execution", ppcExecutionRoutes);
 app.use("/api/product-economics", productEconomicsRouter);
 app.use("/api/product-media", productMediaRouter);
+app.use("/api/price-live", priceLiveRouter);
 app.use("/api/product-passport", productPassportRoutes);
 app.use("/api/product-passports", productPassportRoutes);
 app.use("/api/products", productPassportRoutes);
